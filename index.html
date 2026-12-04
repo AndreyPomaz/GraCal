@@ -36,6 +36,7 @@
   <!-- Навигация -->
   <div class="top-nav">
     <button class="tab-btn active" id="tabBtnCalc" type="button">📐 Калькулятор</button>
+    <button type="button" class="tab-btn" id="tabBtnPants">👖 Брюки</button>
     <button class="tab-btn" id="tabBtnProjects" type="button">✂️ Моделирование</button>
     <button class="tab-btn full-width" id="tabBtnDiary" type="button">
       📚 Дневник курса <span id="navProgressBadge" class="nav-badge">0%</span>
@@ -152,6 +153,139 @@
       </div>
 
     </div>
+
+    <div id="tabContentPants" class="tab-content">
+  <div class="card">
+    <div class="card-title">
+      <span>БК брюк по Л. В. Кочесовой — параметры и прибавки</span>
+      <span class="count-badge" id="pantsFigureBadge">Тип 2</span>
+    </div>
+
+    <div class="pants-grid-2">
+      <div>
+        <div class="pants-section-label">1. Размерные признаки (см)</div>
+        <div class="pants-inputs-grid" id="pantsMeasurementsGrid"></div>
+      </div>
+
+      <div>
+        <div class="pants-section-label">2. Прибавки и параметры фигуры</div>
+        <div class="pants-inputs-grid" id="pantsAllowancesGrid"></div>
+
+        <div class="pants-params-list" style="margin-top: 10px;">
+          <div class="pants-param-row">
+            <label for="pantsFigureType">Тип фигуры (вытачки)</label>
+            <select id="pantsFigureType" class="modeling-select">
+              <option value="Тип 1 (равномерный выступ, 3 вытачки)">Тип 1 (равномерный выступ, 3 вытачки)</option>
+              <option value="Тип 1 (равномерный выступ, 4 вытачки)">Тип 1 (равномерный выступ, 4 вытачки)</option>
+              <option value="Тип 2 (с Вб — выступом бедер)" selected>Тип 2 (с Вб — выступом бедер)</option>
+              <option value="Тип 3 (с Вя — выступом ягодиц)">Тип 3 (с Вя — выступом ягодиц)</option>
+              <option value="Фигура с Вж (выступом живота)">Фигура с Вж (выступом живота)</option>
+            </select>
+          </div>
+
+          <div class="pants-param-row">
+            <label for="pantsTyMethod">Высота сидения (ТЯ)</label>
+            <select id="pantsTyMethod" class="modeling-select">
+              <option value="Расчет" selected>Расчёт (0,5 × Сб + добавка)</option>
+              <option value="По мерке Дс">По мерке Дс</option>
+            </select>
+          </div>
+
+          <div class="pants-param-row">
+            <label for="pantsTkMethod">Линия колена (ТК / БК)</label>
+            <select id="pantsTkMethod" class="modeling-select">
+              <option value="Расчет" selected>Расчёт (0,5 × БН − 0,5)</option>
+              <option value="По мерке Дтк">По мерке Дтк</option>
+            </select>
+          </div>
+
+          <div class="pants-param-row">
+            <label for="pantsAbdomen">Выступание живота</label>
+            <select id="pantsAbdomen" class="modeling-select">
+              <option value="Плоский" selected>Плоский</option>
+              <option value="Нормальный">Нормальный</option>
+              <option value="Выступающий">Выступающий</option>
+            </select>
+          </div>
+
+          <div class="pants-param-row">
+            <label for="pantsButtocks">Форма ягодиц</label>
+            <select id="pantsButtocks" class="modeling-select">
+              <option value="Уплощенные" selected>Уплощённые</option>
+              <option value="Нормальные">Нормальные</option>
+              <option value="Выступающие">Выступающие</option>
+            </select>
+          </div>
+
+          <div class="pants-extra-grid">
+            <div class="input-group">
+              <label for="pantsPpos">Ппос, см</label>
+              <input type="number" step="0.05" id="pantsPpos" value="0.5">
+            </div>
+            <div class="input-group">
+              <label for="pantsNarrowing">Зауж./расш., см</label>
+              <input type="number" step="0.1" id="pantsNarrowing" value="2">
+            </div>
+            <div class="input-group">
+              <label for="pantsCrotchCurve">Вычет банта, см</label>
+              <input type="number" step="0.1" id="pantsCrotchCurve" value="0.5">
+            </div>
+            <div class="input-group">
+              <label for="pantsStretch">Оттяжка Я4Я41, см</label>
+              <input type="number" step="0.1" id="pantsStretch" value="1">
+            </div>
+            <div class="input-group">
+              <label for="pantsTyAdd">Добавка ТЯ (&lt;50)</label>
+              <input type="number" step="0.1" id="pantsTyAdd" value="1.5">
+            </div>
+            <div class="input-group">
+              <label for="pantsT32T6">Замер Т32Т6, см</label>
+              <input type="number" step="0.1" id="pantsT32T6" value="21.9">
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="actions-bar" style="margin-top: 14px; margin-bottom: 0;">
+      <div class="view-toggle">
+        <button type="button" class="active" id="pantsSubCalcBtn">📐 Расчёт и проверки</button>
+        <button type="button" id="pantsSubAlgoBtn">📋 Алгоритм (пп. 01–72)</button>
+      </div>
+      <div class="btn-group">
+        <button type="button" class="btn" id="pantsResetBtn">↺ Сброс</button>
+        <button type="button" class="btn btn-primary" id="pantsCopyBtn">📋 Копировать</button>
+        <button type="button" class="btn" id="pantsPrintBtn">🖨 Печать / PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="pantsCalcSection">
+    <div class="card">
+      <div class="card-title">
+        <span>Авторасчёт талиевых вытачек</span>
+        <span class="count-badge" id="pantsDartsCountBadge">5 шт.</span>
+      </div>
+      <div class="params-summary" id="pantsDartsSummary"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Конструктивные отрезки и контрольные проверки</span>
+      </div>
+      <div class="measure-list" id="pantsSegmentsList"></div>
+    </div>
+  </div>
+
+  <div id="pantsAlgoSection" style="display: none;">
+    <div class="card">
+      <div class="card-title">
+        <span>Пошаговый алгоритм построения чертежа (пп. 01–72)</span>
+      </div>
+      <div class="measure-list" id="pantsAlgorithmList"></div>
+    </div>
+  </div>
+</div>
 
     <!-- ==================== ВКЛАДКА 2: МОДЕЛИРОВАНИЕ ==================== -->
     <div id="tabContentProjects" class="tab-content">
