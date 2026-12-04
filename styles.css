@@ -487,11 +487,24 @@ button.btn-primary, label.btn-primary {
   gap: 8px;
 }
 
+.pants-algo-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
 .pants-algo-num {
   font-size: 0.78rem;
   font-weight: 800;
   color: var(--accent);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.pants-algo-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #e2e8f0;
 }
 
 .pants-algo-val {
@@ -508,6 +521,24 @@ button.btn-primary, label.btn-primary {
 .pants-algo-desc {
   font-size: 0.74rem;
   color: var(--text-muted);
+}
+
+.pants-algo-note {
+  border-style: dashed;
+  border-color: rgba(56, 189, 248, 0.45);
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.08), rgba(30, 41, 59, 0.75));
+}
+
+.pants-algo-note-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(15, 23, 42, 0.45);
+  padding: 2px 6px;
+  border-radius: 999px;
 }
 
 /* Список мерок */
