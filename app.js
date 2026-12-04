@@ -1400,26 +1400,84 @@ const PANTS_FIGURE_TABLES = {
   'Фигура с Вж (выступом живота)': { count: 4, rb: 0.25, rp: 0.1, rpb: 0, rz: 0.35, rzb: 0.3 }
 };
 
-let pantsState = {
-  m: {
-    ot: 63.5, ob: 91.5, obed: 49, ok: 32, osh: 21.5,
-    ds: 25.7, dtk: 61.8, dsz: 105, dsb: 105.5, dsp: 104, di: 103
-  },
-  a: {
-    pt: 0.75, pb: 1, pobed: 5, pok: 7, posh: 11
-  },
-  figureType: 'Тип 2 (с Вб — выступом бедер)',
-  tyMethod: 'Расчет',
-  tkMethod: 'Расчет',
-  abdomen: 'Плоский',
-  buttocks: 'Уплощенные',
-  ppos: 0.5,
-  narrowing: 2,
-  crotchCurve: 0.5,
-  stretch: 1,
-  tyAdd: 1.5,
-  t32t6: 21.9
-};
+function createDefaultPantsState() {
+  return {
+    m: {
+      ot: 63.5, ob: 91.5, obed: 49, ok: 32, osh: 21.5,
+      ds: 25.7, dtk: 61.8, dsz: 105, dsb: 105.5, dsp: 104, di: 103
+    },
+    a: {
+      pt: 0.75, pb: 1, pobed: 5, pok: 7, posh: 11
+    },
+    figureType: 'Тип 2 (с Вб — выступом бедер)',
+    tyMethod: 'Расчет',
+    tkMethod: 'Расчет',
+    abdomen: 'Плоский',
+    buttocks: 'Уплощенные',
+    ppos: 0.5,
+    narrowing: 2,
+    crotchCurve: 0.5,
+    stretch: 1,
+    tyAdd: 1.5,
+    t32t6: 21.9
+  };
+}
+
+function toFiniteNumber(val, fallback) {
+  const parsed = Number.parseFloat(String(val ?? '').replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function normalizePantsState(candidate) {
+  const defaults = createDefaultPantsState();
+  const source = candidate && typeof candidate === 'object' ? candidate : {};
+  const sourceM = source.m && typeof source.m === 'object' ? source.m : {};
+  const sourceA = source.a && typeof source.a === 'object' ? source.a : {};
+
+  const normalized = {
+    ...defaults,
+    ...source,
+    m: { ...defaults.m, ...sourceM },
+    a: { ...defaults.a, ...sourceA }
+  };
+
+  Object.keys(defaults.m).forEach((key) => {
+    normalized.m[key] = toFiniteNumber(normalized.m[key], defaults.m[key]);
+  });
+  Object.keys(defaults.a).forEach((key) => {
+    normalized.a[key] = toFiniteNumber(normalized.a[key], defaults.a[key]);
+  });
+
+  normalized.ppos = toFiniteNumber(normalized.ppos, defaults.ppos);
+  normalized.narrowing = toFiniteNumber(normalized.narrowing, defaults.narrowing);
+  normalized.crotchCurve = toFiniteNumber(normalized.crotchCurve, defaults.crotchCurve);
+  normalized.stretch = toFiniteNumber(normalized.stretch, defaults.stretch);
+  normalized.tyAdd = toFiniteNumber(normalized.tyAdd, defaults.tyAdd);
+  normalized.t32t6 = toFiniteNumber(normalized.t32t6, defaults.t32t6);
+
+  if (!Object.prototype.hasOwnProperty.call(PANTS_FIGURE_TABLES, normalized.figureType)) normalized.figureType = defaults.figureType;
+  if (!['Расчет', 'По мерке Дс'].includes(normalized.tyMethod)) normalized.tyMethod = defaults.tyMethod;
+  if (!['Расчет', 'По мерке Дтк'].includes(normalized.tkMethod)) normalized.tkMethod = defaults.tkMethod;
+  if (!['Плоский', 'Нормальный', 'Выступающий'].includes(normalized.abdomen)) normalized.abdomen = defaults.abdomen;
+  if (!['Уплощенные', 'Нормальные', 'Выступающие'].includes(normalized.buttocks)) normalized.buttocks = defaults.buttocks;
+
+  return normalized;
+}
+
+function mergePantsStatePatch(patch) {
+  const safePatch = patch && typeof patch === 'object' ? patch : {};
+  const patchM = safePatch.m && typeof safePatch.m === 'object' ? safePatch.m : {};
+  const patchA = safePatch.a && typeof safePatch.a === 'object' ? safePatch.a : {};
+
+  pantsState = normalizePantsState({
+    ...pantsState,
+    ...safePatch,
+    m: { ...pantsState.m, ...patchM },
+    a: { ...pantsState.a, ...patchA }
+  });
+}
+
+let pantsState = createDefaultPantsState();
 
 function buildPantsInputsUI() {
   const mGrid = document.getElementById('pantsMeasurementsGrid');
@@ -1571,7 +1629,8 @@ function computePantsModel() {
     t1t10, t1t11, rPant, sumV, figDef, rbw, rpw, rpbw, rzw, rzbw,
     t11t2, t2t21, k0k3, n0n3, t0t31, t0t31Add, balance, balDed,
     b31b5, b1b4, b1b4Add, ya4ya41, r2ForT6, t32t6, t32t5One, t32t5Two,
-    k1Diff, k2SbTotal, k3SkTotal, k4SnTotal
+    k1Diff, k2SbTotal, k3SkTotal, k4SnTotal,
+    ppos, narrowing, crotchCurve
   };
 }
 
@@ -1686,44 +1745,126 @@ function renderPantsAlgorithm(calc) {
   if (!algoList) return;
 
   const steps = [
-    { n: '01', f: 'Прямой угол в т. Т', v: '—', d: 'Проводим вертикаль вниз и горизонталь вправо из т. Т.' },
-    { n: '02', f: `ТН = Ди + 1 = ${pantsState.m.di.toFixed(2)} + 1`, v: `${calc.tn.toFixed(2)} см`, d: 'Вниз по вертикали от т. Т → т. Н.' },
-    { n: '03', f: pantsState.tyMethod === 'Расчет' ? `ТЯ = 0,5×${calc.sb.toFixed(2)} + ${calc.tyAddApplied.toFixed(2)}` : `ТЯ = Дс = ${pantsState.m.ds.toFixed(2)}`, v: `${calc.ty.toFixed(2)} см`, d: 'Вниз по вертикали от т. Т → т. Я.' },
-    { n: '04', f: `ЯБ = ТЯ / 3 = ${calc.ty.toFixed(2)} / 3`, v: `${calc.yab.toFixed(2)} см`, d: 'Вверх по вертикали от т. Я → т. Б.' },
-    { n: '05', f: pantsState.tkMethod === 'Расчет' ? `БК = 0,5×${calc.bn.toFixed(2)} − 0,5` : `ТК = Дтк = ${pantsState.m.dtk.toFixed(2)}`, v: `${calc.bkOrTk.toFixed(2)} см`, d: 'Откладываем положение линии колена → т. К.' },
-    { n: '06', f: 'Горизонтали от Б, Я, К, Н', v: '—', d: 'Проводим прямые вправо перпендикулярно линии ТН.' },
-    { n: '07', f: `ББ1 = 0,5×(${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) − ${calc.bb1Ded}`, v: `${calc.bb1.toFixed(2)} см`, d: 'Вправо по горизонтали от т. Б → т. Б1.' },
-    { n: '08', f: `Б1Б2 = 0,1×(${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) + 1,5`, v: `${calc.b1b2.toFixed(2)} см`, d: 'Вправо от т. Б1 по горизонтали → т. Б2.' },
-    { n: '10', f: `ББ0 = 0,5×(${calc.bb1.toFixed(2)} + ${calc.b1b2.toFixed(2)})`, v: `${calc.bb0.toFixed(2)} см`, d: 'Вправо по горизонтали от т. Б → т. Б0 (линия сгиба).' },
-    { n: '13', f: `К0К1 = К0К2 = (${calc.shk.toFixed(2)} − ${calc.narrowing.toFixed(2)}) / 2`, v: `${calc.k0k1.toFixed(2)} см`, d: 'Влево и вправо от т. К0 по линии колена → К1 и К2.' },
-    { n: '17', f: `Н0Н1 = Н0Н2 = (${calc.shn.toFixed(2)} − ${calc.narrowing.toFixed(2)}) / 2`, v: `${calc.n0n1.toFixed(2)} см`, d: 'Влево и вправо от т. Н0 по линии низа → Н1 и Н2.' },
-    { n: '20', f: `Т1Т10 = Дсб − Дсп = ${pantsState.m.dsb.toFixed(2)} − ${pantsState.m.dsp.toFixed(2)}`, v: `${calc.t1t10.toFixed(2)} см`, d: 'От т. Т1 вниз (при «+») или вверх (при «−») → т. Т10.' },
-    { n: '21', f: `Т1Т11 (${pantsState.abdomen})`, v: `${calc.t1t11.toFixed(2)} см`, d: 'Влево по горизонтали от т. Т1 → т. Т11.' },
-    { n: '23', f: `R1 = R2 = ЯБ − ${calc.crotchCurve.toFixed(2)}`, v: `${calc.rPant.toFixed(2)} см`, d: 'Пересечение дуг из Б1 и Я2 даёт вспомогательную т. «1».' },
-    { n: '26', f: `∑В = (${calc.sb.toFixed(2)}+${pantsState.a.pb.toFixed(2)}) − (${calc.st.toFixed(2)}+${pantsState.a.pt.toFixed(2)}+${calc.ppos.toFixed(2)}) − ${calc.t1t11.toFixed(2)}`, v: `${calc.sumV.toFixed(2)} см`, d: `Рп.в = ${calc.rpw.toFixed(2)} см, Рпб.в = ${calc.rpbw.toFixed(2)} см.` },
-    { n: '30', f: `Т11Т2 = 0,5×(${calc.st.toFixed(2)} + ${pantsState.a.pt.toFixed(2)}) + ${calc.rpw.toFixed(2)} + ${calc.rpbw.toFixed(2)}`, v: `${calc.t11t2.toFixed(2)} см`, d: 'Влево от т. Т11 → т. Т2.' },
-    { n: '32', f: `Т2Т21 = Дсб − Дсз = ${pantsState.m.dsb.toFixed(2)} − ${pantsState.m.dsz.toFixed(2)}`, v: `${calc.t2t21.toFixed(2)} см`, d: 'Вверх или вниз от т. Т2 → т. Т21.' },
-    { n: '41', f: `К0К3 = К0К4 = (${calc.shk.toFixed(2)} + ${calc.narrowing.toFixed(2)}) / 2`, v: `${calc.k0k3.toFixed(2)} см`, d: 'Влево и вправо от т. К0 → т. К3 и К4.' },
-    { n: '42', f: `Н0Н3 = Н0Н4 = (${calc.shn.toFixed(2)} + 2) / 2`, v: `${calc.n0n3.toFixed(2)} см`, d: 'Влево и вправо от т. Н0 → т. Н3 и Н4.' },
-    { n: '44', f: `Т0Т31 = 0,1×${calc.sb.toFixed(2)} ${calc.t0t31Add >= 0 ? '+' : '−'} ${Math.abs(calc.t0t31Add)}`, v: `${calc.t0t31.toFixed(2)} см`, d: 'Вправо от т. Т0 по горизонтали → т. Т31.' },
-    { n: '46–48', f: `Т31Т32 = Б3Б31 = 0,1×${calc.sb.toFixed(2)} − ${calc.balDed}`, v: `${calc.balance.toFixed(2)} см`, d: 'Вверх от Т31 → Т32; по Б3Т32 от Б3 вверх → Б31.' },
-    { n: '50', f: `Б31Б5 = (${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) − ${calc.bb1.toFixed(2)}`, v: `${calc.b31b5.toFixed(2)} см`, d: 'Засечка из т. Б31 на линию бёдер → т. Б5.' },
-    { n: '52', f: `Б1Б4 = 0,2×(${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) + ${calc.b1b4Add}`, v: `${calc.b1b4.toFixed(2)} см`, d: 'Вправо от т. Б1 → т. Б4.' },
-    { n: '54', f: `Я4Я41 = ${calc.ya4ya41.toFixed(2)} см`, v: `${calc.ya4ya41.toFixed(2)} см`, d: 'Вниз от т. Я4 по отрезку Я4К4 → т. Я41.' },
-    { n: '60', f: `R2 = 0,5×(${calc.st.toFixed(2)} + ${pantsState.a.pt.toFixed(2)}) + ${calc.rzw.toFixed(2)} + ${calc.rzbw.toFixed(2)}`, v: `${calc.r2ForT6.toFixed(2)} см`, d: 'Пересечение дуги R1=БТ21 (из Б5) и R2 (из Т32) → т. Т6.' },
-    { n: '62–63', f: `Т32Т6 = ${calc.t32t6.toFixed(2)} см (1 выт.: ${calc.t32t5One.toFixed(2)}; 2 выт.: ${calc.t32t5Two.toFixed(2)})`, v: `${calc.t32t5Two.toFixed(2)} см`, d: 'Положение осей задних вытачек от т. Т32.' }
+    { type: 'section', t: 'Начальное построение' },
+    { n: '01', t: 'Прямой угол в точке Т', f: 'Построение базовых осей', v: '—', d: 'Проводим вертикаль вниз и горизонталь вправо под прямым углом. Ставим точку Т.' },
+    { n: '02', t: 'Длина брюк', f: `ТН = Ди + 1 = ${pantsState.m.di.toFixed(2)} + 1`, v: `${calc.tn.toFixed(2)} см`, d: 'Вниз по вертикали от точки Т. Ставим точку Н.' },
+    { n: '03', t: 'Высота сидения', f: pantsState.tyMethod === 'Расчет' ? `ТЯ = 0,5×${calc.sb.toFixed(2)} + ${calc.tyAddApplied.toFixed(2)}` : `ТЯ = Дс = ${pantsState.m.ds.toFixed(2)}`, v: `${calc.ty.toFixed(2)} см`, d: 'Вниз по вертикали от точки Т. Ставим точку Я.' },
+    { type: 'note', n: 'Примечание', t: 'Добавка к ТЯ', d: 'Для Сб ≥ 50 см добавка к ТЯ = 0. Для Сб < 50 см обычно используют 1–1,5 см.' },
+    { n: '04', t: 'Положение линии бедер', f: `ЯБ = ТЯ / 3 = ${calc.ty.toFixed(2)} / 3`, v: `${calc.yab.toFixed(2)} см`, d: 'Вверх по вертикали от точки Я. Ставим точку Б.' },
+    { n: '05', t: 'Положение линии колена', f: pantsState.tkMethod === 'Расчет' ? `БК = 0,5×${calc.bn.toFixed(2)} − 0,5` : `ТК = Дтк = ${pantsState.m.dtk.toFixed(2)}`, v: `${calc.bkOrTk.toFixed(2)} см`, d: pantsState.tkMethod === 'Расчет' ? 'От точки Б по вертикали вниз. Ставим точку К.' : 'От точки Т по вертикали вниз. Ставим точку К.' },
+    { n: '06', t: 'Горизонтали через Б, Я, К, Н', f: '—', v: '—', d: 'От точек Б, Я, К, Н проводим прямые вправо, перпендикулярно линии ТН.' },
+
+    { type: 'section', t: 'Построение передней части брюк' },
+    { n: '07', t: 'Ширина передней части на уровне бедер', f: `ББ1 = 0,5×(${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) − ${calc.bb1Ded}`, v: `${calc.bb1.toFixed(2)} см`, d: 'Вправо по горизонтали от точки Б. Ставим точку Б1.' },
+    { type: 'note', n: 'Примечание', t: 'Вычет в ББ1', d: 'Обычно: 0 см — выступающий живот; 1 см — типовая фигура; 2 см — выступающие ягодицы.' },
+    { n: '08', t: 'Ширина шага передней части', f: `Б1Б2 = 0,1×(${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) + 1,5`, v: `${calc.b1b2.toFixed(2)} см`, d: 'Вправо от точки Б1 по горизонтали. Ставим точку Б2.' },
+    { n: '09', t: 'Перпендикуляр через Б1', f: '—', v: '—', d: 'Через Б1 вверх и вниз проводим перпендикуляр: на талии — Т1, на линии сидения — Я1.' },
+    { n: '10', t: 'Положение линии сгиба', f: `ББ0 = 0,5×(${calc.bb1.toFixed(2)} + ${calc.b1b2.toFixed(2)})`, v: `${calc.bb0.toFixed(2)} см`, d: 'Вправо от точки Б по горизонтали. Ставим точку Б0.' },
+    { n: '11', t: 'Перпендикуляр через Б0', f: '—', v: '—', d: 'Через Б0 проводим перпендикуляр: на талии — Т0, на сидении — Я0, на колене — К0, на низе — Н0.' },
+    { n: '12', t: 'Ширина брюк в области колена', f: `Шк = (${pantsState.m.ok.toFixed(2)} + ${pantsState.a.pok.toFixed(2)}) / 2`, v: `${calc.shk.toFixed(2)} см`, d: 'Расчетная величина для дальнейшего построения.' },
+    { n: '13', t: 'Ширина передней части на колене', f: `К0К1 = К0К2 = (${calc.shk.toFixed(2)} − ${calc.narrowing.toFixed(2)}) / 2`, v: `${calc.k0k1.toFixed(2)} см`, d: 'От К0 откладываем в обе стороны. Ставим точки К1 и К2.' },
+    { n: '14', t: 'Линия Б2–К2 и точка Я2', f: '—', v: '—', d: 'Соединяем Б2 с К2; на пересечении с линией сидения ставим Я2.' },
+    { n: '15', t: 'Ширина брюк внизу', f: `Шн = (${pantsState.m.osh.toFixed(2)} + ${pantsState.a.posh.toFixed(2)}) / 2`, v: `${calc.shn.toFixed(2)} см`, d: 'Расчетная величина низа изделия.' },
+    { n: '16', t: 'Контроль подъема стопы', f: '—', v: '—', d: 'Сверяем обхват подъема стопы с (Ощ + Пощ), при необходимости корректируем Пощ.' },
+    { n: '17', t: 'Ширина передней части внизу', f: `Н0Н1 = Н0Н2 = (${calc.shn.toFixed(2)} − ${calc.narrowing.toFixed(2)}) / 2`, v: `${calc.n0n1.toFixed(2)} см`, d: 'От Н0 откладываем в обе стороны. Ставим Н1 и Н2.' },
+    { type: 'note', n: 'Примечание', t: 'Единый вычет', d: 'Вычет при расчете ширины на колене и внизу должен быть одинаковым.' },
+    { n: '18', t: 'Коррекция прибавки по низу', f: '—', v: '—', d: 'После проверки Шн при необходимости корректируем Пощ и фиксируем новое значение.' },
+    { n: '19', t: 'Оформление низа передней части', f: '—', v: '—', d: 'Соединяем К2 с Н2 и К1 с Н1.' },
+    { n: '20', t: 'Уровень талии спереди', f: `Т1Т10 = Дсб − Дсп = ${pantsState.m.dsb.toFixed(2)} − ${pantsState.m.dsp.toFixed(2)}`, v: `${calc.t1t10.toFixed(2)} см`, d: 'От Т1: при плюсе откладываем вниз, при минусе — вверх. Получаем Т10.' },
+    { type: 'note', n: 'Примечание', t: 'Знак Т1Т10', d: 'Положительное значение откладывают вниз, отрицательное — вверх.' },
+    { n: '21', t: 'Отведение средней линии', f: `Т1Т11 (${pantsState.abdomen})`, v: `${calc.t1t11.toFixed(2)} см`, d: 'Влево от точки Т1. Ставим точку Т11.' },
+    { type: 'note', n: 'Примечание', t: 'Выбор Т1Т11', d: '0 см — выступающий живот, 0,5 см — типовое построение, 1 см — плоский живот.' },
+    { n: '22', t: 'Линия Т11–Б1', f: '—', v: '—', d: 'Соединяем точки Т11 и Б1 прямой.' },
+    { n: '23', t: 'Вспомогательная точка 1', f: `R1 = R2 = ЯБ − ${calc.crotchCurve.toFixed(2)}`, v: `${calc.rPant.toFixed(2)} см`, d: 'Из Б1 и Я2 проводим дуги одинакового радиуса; их пересечение — точка 1.' },
+    { type: 'note', n: 'Примечание', t: 'Вычет для банта', d: '0 см — более свободная область банта; 0,5–1 см — более плотное прилегание.' },
+    { n: '24', t: 'Оформление линии банта ПП', f: '—', v: '—', d: 'Из точки 1 тем же радиусом соединяем Я2 и Б1, формируя линию банта.' },
+    { n: '25', t: 'Средняя линия ПП', f: '—', v: '—', d: 'Оформляем среднюю линию передней части через Т11, Б1, Я2.' },
+    { n: '26', t: 'Суммарный раствор талиевых вытачек', f: `∑В = (${calc.sb.toFixed(2)}+${pantsState.a.pb.toFixed(2)}) − (${calc.st.toFixed(2)}+${pantsState.a.pt.toFixed(2)}+${calc.ppos.toFixed(2)}) − ${calc.t1t11.toFixed(2)}`, v: `${calc.sumV.toFixed(2)} см`, d: `Рп.в = ${calc.rpw.toFixed(2)} см, Рпб.в = ${calc.rpbw.toFixed(2)} см.` },
+    { type: 'note', n: 'Примечание', t: 'Ппос', d: 'Ппос зависит от толщины материала и обычно находится в диапазоне 0–1,5 см.' },
+    { n: '27', t: 'Выбор типа фигуры', f: '—', v: '—', d: 'Определяем тип фигуры и количество вытачек по таблице распределения раствора.' },
+    { n: '28', t: 'Раствор передней вытачки', f: 'По таблице распределения', v: `${calc.rpw.toFixed(2)} см`, d: `Для выбранного типа фигуры: ${pantsState.figureType}.` },
+    { n: '29', t: 'Раствор переднебоковой вытачки', f: 'По таблице распределения', v: `${calc.rpbw.toFixed(2)} см`, d: 'Если переднебоковая вытачка есть, учитываем ее раствор в расчете талии.' },
+    { n: '30', t: 'Ширина ПП на уровне талии', f: `Т11Т2 = 0,5×(${calc.st.toFixed(2)} + ${pantsState.a.pt.toFixed(2)}) + ${calc.rpw.toFixed(2)} + ${calc.rpbw.toFixed(2)}`, v: `${calc.t11t2.toFixed(2)} см`, d: 'Влево от точки Т11. Ставим точку Т2.' },
+    { type: 'note', n: 'Примечание', t: 'Если нет переднебоковой вытачки', d: 'При отсутствии переднебоковой вытачки ее раствор принимается равным 0 см.' },
+    { n: '31', t: 'Перпендикуляр через Т2', f: '—', v: '—', d: 'От точки Т2 вверх и вниз проводим небольшой перпендикуляр.' },
+    { n: '32', t: 'Вершина боковой линии ПП', f: `Т2Т21 = Дсб − Дсз = ${pantsState.m.dsb.toFixed(2)} − ${pantsState.m.dsz.toFixed(2)}`, v: `${calc.t2t21.toFixed(2)} см`, d: 'От Т2 вверх или вниз по вертикали. Ставим точку Т21.' },
+    { type: 'note', n: 'Примечание', t: 'Знак Т2Т21', d: 'Положительное значение откладывается вверх от Т2, отрицательное — вниз.' },
+    { n: '33', t: 'Линия Т21–Т10', f: '—', v: '—', d: 'Соединяем Т21 с Т10; форма линии зависит от положения точек.' },
+    { n: '34', t: 'Осевая передней вытачки', f: '—', v: '—', d: 'В умеренном объеме осевая совпадает с линией сгиба; в малом объеме смещают к боковой линии.' },
+    { n: '35', t: 'Длина передней вытачки', f: 'Т0Т3 = 6–9 см', v: '6–9 см', d: 'От Т0 вниз по вертикали. Ставим точку Т3.' },
+    { type: 'note', n: 'Примечание', t: 'Длина передней вытачки', d: 'Чем больше раствор передней вытачки, тем длиннее берется ее вершина.' },
+    { n: '36', t: 'Оформление передней вытачки', f: '—', v: '—', d: 'Делим раствор пополам, откладываем от осевой в обе стороны и соединяем с точкой Т3.' },
+    { n: '37', t: 'Осевая переднебоковой вытачки', f: '—', v: '—', d: 'Обычно середина Т2Т0; осевая может быть перпендикулярна Т2Т0 или Т21Т0.' },
+    { n: '38', t: 'Длина переднебоковой вытачки', f: '10–15 см', v: '10–15 см', d: 'От линии талии вниз по вертикали.' },
+    { type: 'note', n: 'Примечание', t: 'Длина переднебоковой', d: 'Обычно переднебоковая вытачка немного длиннее передней.' },
+    { n: '39', t: 'Оформление боковой линии ПП', f: '—', v: '—', d: 'Через Т21, Б, К1 оформляем выгнуто-вогнутую линию с плавным переходом к прямой после К1.' },
+    { n: '40', t: 'Оформление шаговой линии ПП', f: '—', v: '—', d: 'На участке Я2К2 оформляем небольшой прогиб, далее плавный переход в прямую к Н2.' },
+
+    { type: 'section', t: 'Построение задней части брюк' },
+    { n: '41', t: 'Ширина ЗП на уровне колена', f: `К0К3 = К0К4 = (${calc.shk.toFixed(2)} + ${calc.narrowing.toFixed(2)}) / 2`, v: `${calc.k0k3.toFixed(2)} см`, d: 'От К0 откладываем в обе стороны. Ставим К3 и К4.' },
+    { n: '42', t: 'Ширина ЗП внизу', f: `Н0Н3 = Н0Н4 = (${calc.shn.toFixed(2)} + 2) / 2`, v: `${calc.n0n3.toFixed(2)} см`, d: 'От Н0 откладываем в обе стороны. Ставим Н3 и Н4.' },
+    { n: '43', t: 'Линии К3Н3 и К4Н4', f: '—', v: '—', d: 'Соединяем К3 с Н3 и К4 с Н4.' },
+    { n: '44', t: 'Положение средней линии ЗП', f: `Т0Т31 = 0,1×${calc.sb.toFixed(2)} ${calc.t0t31Add >= 0 ? '+' : '−'} ${Math.abs(calc.t0t31Add)}`, v: `${calc.t0t31.toFixed(2)} см`, d: 'Вправо от Т0 по горизонтали. Ставим Т31.' },
+    { type: 'note', n: 'Примечание', t: 'Выбор формулы Т0Т31', d: 'Для разных форм ягодиц используется 0,1×Сб, 0,1×Сб+1 или 0,1×Сб−1.' },
+    { n: '45', t: 'Перпендикуляр из Т31', f: '—', v: '—', d: 'От точки Т31 вверх поднимаем перпендикуляр.' },
+    { n: '46', t: 'Баланс брюк (действие 1)', f: `Т31Т32 = 0,1×${calc.sb.toFixed(2)} − ${calc.balDed}`, v: `${calc.balance.toFixed(2)} см`, d: 'Вверх по вертикали от Т31. Ставим Т32.' },
+    { type: 'note', n: 'Примечание', t: 'Баланс по форме ягодиц', d: 'Для уплощенных/нормальных/выступающих ягодиц вычитают разные значения (примерно 2,5 / 1,75 / 1 см).' },
+    { n: '47', t: 'Баланс брюк (действие 2)', f: '—', v: '—', d: 'Соединяем Т32 с Я1; на пересечении с линией бедер ставим Б3.' },
+    { n: '48', t: 'Баланс брюк (действие 3)', f: `Б3Б31 = Т31Т32 = ${calc.balance.toFixed(2)}`, v: `${calc.balance.toFixed(2)} см`, d: 'На отрезке Б3Т32 от Б3 вверх откладываем баланс. Ставим Б31.' },
+    { n: '49', t: 'Продление линии бедер', f: '—', v: '—', d: 'Продлеваем линию бедер влево.' },
+    { n: '50', t: 'Ширина ЗП на уровне бедер', f: `Б31Б5 = (${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) − ${calc.bb1.toFixed(2)}`, v: `${calc.b31b5.toFixed(2)} см`, d: 'Из Б31 влево делаем засечку на линии бедер передней части. Ставим Б5.' },
+    { n: '51', t: 'Линия Б5–Б31', f: '—', v: '—', d: 'Соединяем точки Б5 и Б31.' },
+    { n: '52', t: 'Ширина шага ЗП на уровне бедер', f: `Б1Б4 = 0,2×(${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) + ${calc.b1b4Add}`, v: `${calc.b1b4.toFixed(2)} см`, d: 'Вправо от Б1. Ставим Б4.' },
+    { type: 'note', n: 'Примечание', t: 'Добавка к Б1Б4', d: 'Обычно 0 см для уплощенных, 1 см для типовых, 2 см для выступающих ягодиц.' },
+    { n: '53', t: 'Линия Б4–К4 и точка Я4', f: '—', v: '—', d: 'Соединяем Б4 с К4; на пересечении с линией сидения ставим Я4.' },
+    { n: '54', t: 'Вершина шаговой линии', f: `Я4Я41 = ${calc.ya4ya41.toFixed(2)} см`, v: `${calc.ya4ya41.toFixed(2)} см`, d: 'На отрезке Я4К4 вниз от Я4. Ставим Я41.' },
+    { type: 'note', n: 'Примечание', t: 'Величина оттяжки', d: 'Обычно 0,5–1,5 см; зависит от свойств материала и ВТО.' },
+    { n: '55', t: 'Вспомогательная точка 2', f: 'Я1-2 = Я1Б3 / 2', v: 'по чертежу', d: 'Измеряем Я1Б3, делим пополам и откладываем вверх от Я1 по линии Я1Б3.' },
+    { n: '56', t: 'Вспомогательная точка 3', f: 'R1 = R2 = Я1Я41 − 1 см', v: 'по чертежу', d: 'Из Я41 и из точки 2 проводим дуги; точка пересечения — точка 3.' },
+    { n: '57', t: 'Оформление средней линии ЗП', f: '—', v: '—', d: 'Из точки 3 тем же радиусом соединяем точки 2 и Я41, оформляя среднюю линию.' },
+    { n: '58', t: 'Раствор задней вытачки', f: 'По таблице распределения', v: `${calc.rzw.toFixed(2)} см`, d: 'Расчетная величина для построения талии задней части.' },
+    { n: '59', t: 'Раствор заднебоковой вытачки', f: 'По таблице распределения', v: `${calc.rzbw.toFixed(2)} см`, d: 'Расчетная величина для построения талии задней части.' },
+    { n: '60', t: 'Ширина ЗП на уровне талии', f: `R2 = 0,5×(${calc.st.toFixed(2)} + ${pantsState.a.pt.toFixed(2)}) + ${calc.rzw.toFixed(2)} + ${calc.rzbw.toFixed(2)}`, v: `${calc.r2ForT6.toFixed(2)} см`, d: 'R1 берется по чертежу (БТ21), R2 — по формуле; пересечение дуг дает точку Т6.' },
+    { n: '61', t: 'Линия Т6–Т32', f: '—', v: '—', d: 'Соединяем точки Т6 и Т32 прямой.' },
+    { n: '62', t: 'Осевая задней вытачки (1 вытачка)', f: `Т32Т5 = 0,5 × ${calc.t32t6.toFixed(2)}`, v: `${calc.t32t5One.toFixed(2)} см`, d: 'Влево от Т32. Ставим Т5.' },
+    { type: 'note', n: 'Примечание', t: 'Одинарная задняя вытачка', d: 'Этот вариант применяют, если заднебоковая вытачка не строится.' },
+    { n: '63', t: 'Осевые задней и заднебоковой (2 вытачки)', f: `Т32Т5 = Т5Т7 = Т7Т6 = ${calc.t32t6.toFixed(2)} / 3`, v: `${calc.t32t5Two.toFixed(2)} см`, d: 'От Т32 влево откладываем Т32Т5, затем от Т5 влево — Т5Т7.' },
+    { n: '64', t: 'Перпендикуляры из Т5 и Т7', f: '—', v: '—', d: 'Из точек Т5 и Т7 опускаем перпендикуляры к отрезку Т6Т32.' },
+    { n: '65', t: 'Длина задней вытачки', f: 'Т5Т8 = 13–15 см', v: '13–15 см', d: 'Из Т5 вниз по перпендикуляру. Ставим Т8.' },
+    { n: '66', t: 'Оформление задней вытачки', f: '—', v: '—', d: 'Делим раствор пополам, откладываем по обе стороны от осевой и соединяем с Т8.' },
+    { n: '67', t: 'Длина заднебоковой вытачки', f: 'Т7Т9 = 11–13 см', v: '11–13 см', d: 'Из Т7 вниз по перпендикуляру. Ставим Т9.' },
+    { n: '68', t: 'Оформление заднебоковой вытачки', f: '—', v: '—', d: 'Делим раствор пополам, откладываем по обе стороны от осевой и соединяем с Т9.' },
+    { n: '69', t: 'Оформление боковой линии ЗП', f: '—', v: '—', d: 'Через Т6, Б5, К3 оформляем выгнуто-вогнутую линию с плавным переходом после К3.' },
+    { n: '70', t: 'Оформление шаговой линии ЗП', f: '—', v: '—', d: 'На участке Я41К4 оформляем небольшой прогиб, далее плавный переход к Н4.' },
+    { n: '71', t: 'Контроль по обхвату бедра и шагу', f: '—', v: '—', d: 'Проверяем объем в области бедра и ширину шага, при необходимости корректируем.' },
+    { n: '72', t: 'Финальный контроль сопряжения линий', f: '—', v: '—', d: 'Проверяем сопряжение всех линий по длине и конфигурации.' }
   ];
 
-  algoList.innerHTML = steps.map(s => `
-    <div class="pants-algo-step">
-      <div class="pants-algo-head">
-        <span class="pants-algo-num">П. ${escapeHtml(s.n)}</span>
-        <span class="pants-algo-val">${escapeHtml(s.v)}</span>
+  algoList.innerHTML = steps.map((s) => {
+    if (s.type === 'section') {
+      return `<div class="pants-group-title">${escapeHtml(s.t)}</div>`;
+    }
+    const stepClass = s.type === 'note' ? 'pants-algo-step pants-algo-note' : 'pants-algo-step';
+    const valueHtml = s.v ? `<span class="pants-algo-val">${escapeHtml(s.v)}</span>` : '';
+    const formulaHtml = s.f ? `<div class="pants-algo-formula">${escapeHtml(s.f)}</div>` : '';
+    const pointPrefix = s.type === 'note'
+      ? `<span class="pants-algo-note-label">Примечание</span>`
+      : (s.n ? `П. ${escapeHtml(s.n)}` : '');
+    const titleHtml = s.t ? `<span class="pants-algo-title">${escapeHtml(s.t)}</span>` : '';
+    return `
+      <div class="${stepClass}">
+        <div class="pants-algo-head">
+          <div class="pants-algo-left">
+            <span class="pants-algo-num">${pointPrefix}</span>
+            ${titleHtml}
+          </div>
+          ${valueHtml}
+        </div>
+        ${formulaHtml}
+        <div class="pants-algo-desc">${escapeHtml(s.d || '')}</div>
       </div>
-      <div class="pants-algo-formula">${escapeHtml(s.f)}</div>
-      <div class="pants-algo-desc">${escapeHtml(s.d)}</div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 function getPantsTextString() {
@@ -1748,14 +1889,7 @@ function loadPantsState() {
     const raw = localStorage.getItem(PANTS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        pantsState = {
-          ...pantsState,
-          ...parsed,
-          m: { ...pantsState.m, ...(parsed.m || {}) },
-          a: { ...pantsState.a, ...(parsed.a || {}) }
-        };
-      }
+      mergePantsStatePatch(parsed);
     }
   } catch (e) { console.error(e); }
 }
@@ -1830,21 +1964,7 @@ function initPantsCalculator() {
   const resetBtn = document.getElementById('pantsResetBtn');
   if (resetBtn) {
     resetBtn.addEventListener('click', () => {
-      pantsState = {
-        m: { ot: 63.5, ob: 91.5, obed: 49, ok: 32, osh: 21.5, ds: 25.7, dtk: 61.8, dsz: 105, dsb: 105.5, dsp: 104, di: 103 },
-        a: { pt: 0.75, pb: 1, pobed: 5, pok: 7, posh: 11 },
-        figureType: 'Тип 2 (с Вб — выступом бедер)',
-        tyMethod: 'Расчет',
-        tkMethod: 'Расчет',
-        abdomen: 'Плоский',
-        buttocks: 'Уплощенные',
-        ppos: 0.5,
-        narrowing: 2,
-        crotchCurve: 0.5,
-        stretch: 1,
-        tyAdd: 1.5,
-        t32t6: 21.9
-      };
+      pantsState = createDefaultPantsState();
       syncPantsControlsFromState();
       renderPantsCalculator();
       savePantsState();
@@ -2043,12 +2163,7 @@ async function pullFromCloud(forceFullPull = false) {
           renderProjects();
         }
         if (data.pantsState) {
-          pantsState = {
-            ...pantsState,
-            ...data.pantsState,
-            m: { ...pantsState.m, ...(data.pantsState.m || {}) },
-            a: { ...pantsState.a, ...(data.pantsState.a || {}) }
-          };
+          mergePantsStatePatch(data.pantsState);
           safeSetLocalStorage(PANTS_STORAGE_KEY, JSON.stringify(pantsState));
           syncPantsControlsFromState();
           renderPantsCalculator();
@@ -2176,12 +2291,7 @@ function applyImportedData(imported) {
   if (imported.savedCalcsState) savedCalcsState = imported.savedCalcsState;
   if (imported.projectsState || imported.projects) projectsState = imported.projectsState || imported.projects;
   if (imported.pantsState) {
-    pantsState = {
-      ...pantsState,
-      ...imported.pantsState,
-      m: { ...pantsState.m, ...(imported.pantsState.m || {}) },
-      a: { ...pantsState.a, ...(imported.pantsState.a || {}) }
-    };
+    mergePantsStatePatch(imported.pantsState);
     savePantsState();
     syncPantsControlsFromState();
     renderPantsCalculator();

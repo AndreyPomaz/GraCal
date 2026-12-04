@@ -1,4 +1,4 @@
-const CACHE_NAME = 'grass-v26-modular';
+const CACHE_NAME = 'grass-v27-modular';
 const ASSETS = [
   './',
   './index.html',
