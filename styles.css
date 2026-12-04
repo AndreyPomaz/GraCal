@@ -94,7 +94,6 @@ h1 {
   text-overflow: ellipsis;
 }
 
-/* Фиксированная однострочная плашка синхронизации */
 #syncBadge {
   background: rgba(15, 23, 42, 0.6);
   border: 1px solid #334155;
@@ -126,7 +125,6 @@ h1 {
   font-weight: 700;
 }
 
-/* Навигационные табы */
 .top-nav {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -154,16 +152,9 @@ h1 {
   white-space: nowrap;
 }
 
-.tab-btn.full-width {
-  grid-column: span 2;
-}
-
 @media (min-width: 640px) {
   .top-nav {
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .tab-btn.full-width {
-    grid-column: span 1;
+    grid-template-columns: repeat(4, 1fr);
   }
 }
 
@@ -223,9 +214,9 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
-/* Поля ввода калькулятора */
 .grid-inputs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -247,19 +238,13 @@ label {
   white-space: nowrap;
 }
 
-.input-wrapper {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
 input[type="number"] {
   width: 100%;
   background: var(--input-bg);
   border: 1px solid var(--card-border);
   border-radius: 8px;
   padding: 10px 8px;
-  font-size: 1.15rem;
+  font-size: 1.05rem;
   font-weight: 700;
   color: #fff;
   outline: none;
@@ -274,7 +259,7 @@ input[type="number"]:focus {
 
 .params-summary {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 8px;
   margin-top: 12px;
   padding-top: 12px;
@@ -293,7 +278,6 @@ input[type="number"]:focus {
   font-size: 0.68rem;
   color: var(--text-muted);
   margin-bottom: 2px;
-  white-space: nowrap;
 }
 
 .param-val {
@@ -398,6 +382,134 @@ button.btn-primary, label.btn-primary {
   border-color: var(--accent);
 }
 
+/* Калькулятор брюк Кочесовой */
+.pants-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+@media (min-width: 720px) {
+  .pants-grid-2 {
+    grid-template-columns: 1.15fr 1fr;
+  }
+}
+
+.pants-section-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+
+.pants-inputs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.pants-input-card {
+  background: var(--row-alt);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pants-input-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.pants-input-top strong {
+  color: var(--accent);
+}
+
+.pants-half-hint {
+  font-size: 0.68rem;
+  color: #94a3b8;
+}
+
+.pants-params-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pants-param-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pants-param-row select {
+  width: 100%;
+  font-size: 0.8rem;
+  padding: 7px 8px;
+}
+
+.pants-extra-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.pants-group-title {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 6px 4px 2px;
+  margin-top: 6px;
+}
+
+.pants-algo-step {
+  background: var(--row-alt);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pants-algo-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pants-algo-num {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.pants-algo-val {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #fff;
+}
+
+.pants-algo-formula {
+  font-size: 0.74rem;
+  color: #cbd5e1;
+}
+
+.pants-algo-desc {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
 /* Список мерок */
 .measure-list {
   display: flex;
@@ -434,14 +546,14 @@ button.btn-primary, label.btn-primary {
 }
 
 .measure-code-badge {
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 800;
   color: var(--accent);
   background: rgba(56, 189, 248, 0.12);
   border: 1px solid rgba(56, 189, 248, 0.25);
   border-radius: 6px;
   padding: 4px 6px;
-  min-width: 52px;
+  min-width: 56px;
   text-align: center;
   flex-shrink: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -482,7 +594,7 @@ button.btn-primary, label.btn-primary {
 }
 
 .measure-res-val {
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   font-weight: 800;
   color: #fff;
   letter-spacing: -0.02em;
@@ -508,7 +620,7 @@ button.btn-primary, label.btn-primary {
   background: none;
   border: none;
   color: var(--text-muted);
-  padding: 3px 8px;
+  padding: 5px 10px;
   border-radius: 4px;
   cursor: pointer;
   font-weight: 600;
@@ -601,7 +713,7 @@ button.btn-primary, label.btn-primary {
   border: 1px solid var(--card-border);
   border-radius: 8px;
   padding: 6px;
-  font-size: 1.05rem;
+  font-size: 0.92rem;
   color: #fff;
   outline: none;
   cursor: pointer;
@@ -926,27 +1038,6 @@ button.btn-primary, label.btn-primary {
   transition: width 0.3s ease;
 }
 
-.info-badges-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.info-badge-card {
-  background: rgba(15, 23, 42, 0.7);
-  border: 1px solid var(--card-border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 0.75rem;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.info-badge-card.payment { border-left: 3px solid var(--warning); }
-.info-badge-card.holiday { border-left: 3px solid var(--purple); }
-
 .block-card {
   background: var(--card-bg);
   border: 1px solid var(--card-border);
@@ -1154,32 +1245,14 @@ button.btn-primary, label.btn-primary {
   transform: translateX(-50%) translateY(0);
 }
 
-.pwa-banner {
-  display: none;
-  background: linear-gradient(90deg, #1e293b, #0c4a6e);
-  border: 1px solid var(--accent);
-  border-radius: 10px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.pwa-banner.show {
-  display: flex;
-}
-
 @media (min-width: 640px) {
   .container { margin: 16px auto; }
   .card { padding: 20px; }
   .grid-inputs { gap: 16px; }
-  input[type="number"] { padding: 12px 14px; font-size: 1.25rem; }
   .measure-name { font-size: 0.92rem; }
-  .measure-res-val { font-size: 1.25rem; }
+  .measure-res-val { font-size: 1.2rem; }
 }
 
-/* === ОБЛАСТЬ ПРЯМОЙ ПЕЧАТИ И PDF (@media print) === */
 #printArea {
   display: none;
 }
