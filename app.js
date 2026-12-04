@@ -73,20 +73,28 @@ function safeSetLocalStorage(key, value) {
 const tabBtnCalc = document.getElementById('tabBtnCalc');
 const tabBtnProjects = document.getElementById('tabBtnProjects');
 const tabBtnDiary = document.getElementById('tabBtnDiary');
+const tabBtnPants = document.getElementById('tabBtnPants');
+
 const tabContentCalc = document.getElementById('tabContentCalc');
 const tabContentProjects = document.getElementById('tabContentProjects');
 const tabContentDiary = document.getElementById('tabContentDiary');
+const tabContentPants = document.getElementById('tabContentPants');
 
 function activateTab(btn, content) {
-  [tabBtnCalc, tabBtnProjects, tabBtnDiary].forEach(b => b.classList.remove('active'));
-  [tabContentCalc, tabContentProjects, tabContentDiary].forEach(c => c.classList.remove('active'));
-  btn.classList.add('active');
-  content.classList.add('active');
+  [tabBtnCalc, tabBtnProjects, tabBtnDiary, tabBtnPants].forEach(b => {
+    if (b) b.classList.remove('active');
+  });
+  [tabContentCalc, tabContentProjects, tabContentDiary, tabContentPants].forEach(c => {
+    if (c) c.classList.remove('active');
+  });
+  if (btn) btn.classList.add('active');
+  if (content) content.classList.add('active');
 }
 
-tabBtnCalc.addEventListener('click', () => activateTab(tabBtnCalc, tabContentCalc));
-tabBtnProjects.addEventListener('click', () => activateTab(tabBtnProjects, tabContentProjects));
-tabBtnDiary.addEventListener('click', () => activateTab(tabBtnDiary, tabContentDiary));
+if (tabBtnCalc) tabBtnCalc.addEventListener('click', () => activateTab(tabBtnCalc, tabContentCalc));
+if (tabBtnProjects) tabBtnProjects.addEventListener('click', () => activateTab(tabBtnProjects, tabContentProjects));
+if (tabBtnDiary) tabBtnDiary.addEventListener('click', () => activateTab(tabBtnDiary, tabContentDiary));
+if (tabBtnPants) tabBtnPants.addEventListener('click', () => activateTab(tabBtnPants, tabContentPants));
 
 // ==========================================
 // 3. КАЛЬКУЛЯТОР И WEB SHARE API
@@ -122,7 +130,7 @@ function calculate(skipSave = false) {
   const kH = (h - 164) / 6;
   const kB = (og - 88) / 4;
   const fullnessExact = ((ob - og) - (-2)) / 4;
-  
+
   let fullnessGroupIndex = Math.round(fullnessExact);
   if (fullnessGroupIndex < 0) fullnessGroupIndex = 0;
   if (fullnessGroupIndex > 5) fullnessGroupIndex = 5;
@@ -537,7 +545,7 @@ confirmSaveCalcBtn.addEventListener('click', () => {
 });
 
 // ==========================================
-// 3.3 МОДЕЛИРОВАНИЕ + ЗАГРУЗКА И СЖАТИЕ ФОТО (ИСПРАВЛЕНО)
+// 3.3 МОДЕЛИРОВАНИЕ + ЗАГРУЗКА И СЖАТИЕ ФОТО
 // ==========================================
 const PROJECTS_STORAGE_KEY = 'alena_grass_projects_folders_v1';
 let projectsState = [];
@@ -572,7 +580,6 @@ function saveProjectsStateDebounced() {
   textSaveDebounce = setTimeout(() => saveProjectsState(false), 600);
 }
 
-// Сжатие фото в легкий формат WebP (с резервным откатом на JPEG)
 function compressImageFile(file) {
   return new Promise((resolve) => {
     const reader = new FileReader();
@@ -943,7 +950,7 @@ function updateGalleryView() {
   if (!photos.length) return;
   const total = photos.length;
   activePhotoMeta.imgIdx = (activePhotoMeta.imgIdx + total) % total;
-  
+
   if (isDrawingMode) toggleDrawingMode(false);
 
   currentZoom = 1;
@@ -962,9 +969,9 @@ function updateGalleryView() {
   prevPhotoBtn.style.display = total > 1 ? 'flex' : 'none';
   nextPhotoBtn.style.display = total > 1 ? 'flex' : 'none';
 }
+
 function openPhotoModal(pIdx, aIdx, imgIdx) {
   activePhotoMeta = { pIdx, aIdx, imgIdx };
-  // Сначала делаем модальное окно видимым, чтобы браузер знал реальные размеры экрана и картинки
   photoModal.style.display = 'flex';
   updateGalleryView();
 }
@@ -1359,6 +1366,539 @@ document.getElementById('expandAllBtn').addEventListener('click', () => { window
 document.getElementById('resetDiaryBtn').addEventListener('click', () => { if(confirm('Сбросить прогресс уроков?')) { lessonsState={}; collapsedState={}; saveDiaryState(); renderDiary(); } });
 
 // ==========================================
+// 4.1 КАЛЬКУЛЯТОР БК БРЮК (Л. В. КОЧЕСОВА)
+// ==========================================
+const PANTS_STORAGE_KEY = 'alena_grass_pants_kochesova_v1';
+
+const PANTS_MEASUREMENTS_DEF = [
+  { key: 'ot', code: 'От / Ст', name: 'Обхват талии', defaultVal: 63.5, hasHalf: true },
+  { key: 'ob', code: 'Об / Сб', name: 'Обхват бедер', defaultVal: 91.5, hasHalf: true },
+  { key: 'obed', code: 'Обед', name: 'Обхват бедра', defaultVal: 49, hasHalf: true },
+  { key: 'ok', code: 'Ок', name: 'Обхват колена', defaultVal: 32, hasHalf: true },
+  { key: 'osh', code: 'Ощ', name: 'Обхват щиколотки', defaultVal: 21.5, hasHalf: true },
+  { key: 'ds', code: 'Дс', name: 'Длина сиденья', defaultVal: 25.7, hasHalf: false },
+  { key: 'dtk', code: 'Дтк', name: 'Длина от талии до колена сбоку', defaultVal: 61.8, hasHalf: false },
+  { key: 'dsz', code: 'Дсз', name: 'Расстояние от талии до пола сзади', defaultVal: 105, hasHalf: false },
+  { key: 'dsb', code: 'Дсб', name: 'Расстояние от талии до пола сбоку', defaultVal: 105.5, hasHalf: false },
+  { key: 'dsp', code: 'Дсп', name: 'Расстояние от талии до пола спереди', defaultVal: 104, hasHalf: false },
+  { key: 'di', code: 'Ди', name: 'Длина изделия', defaultVal: 103, hasHalf: false }
+];
+
+const PANTS_ALLOWANCES_DEF = [
+  { key: 'pt', code: 'Пт', name: 'Прибавка по талии', defaultVal: 0.75 },
+  { key: 'pb', code: 'Пб', name: 'Прибавка по бедрам', defaultVal: 1 },
+  { key: 'pobed', code: 'По.бед', name: 'Прибавка к обхвату бедра', defaultVal: 5 },
+  { key: 'pok', code: 'Пок', name: 'Прибавка к обхвату колена', defaultVal: 7 },
+  { key: 'posh', code: 'Пощ', name: 'Прибавка к обхвату щиколотки', defaultVal: 11 }
+];
+
+const PANTS_FIGURE_TABLES = {
+  'Тип 1 (равномерный выступ, 3 вытачки)': { count: 3, rb: 0.5, rp: 0.15, rpb: 0, rz: 0.35, rzb: 0 },
+  'Тип 1 (равномерный выступ, 4 вытачки)': { count: 4, rb: 0.4, rp: 0.15, rpb: 0, rz: 0.25, rzb: 0.2 },
+  'Тип 2 (с Вб — выступом бедер)': { count: 5, rb: 0.3, rp: 0.1, rpb: 0.15, rz: 0.25, rzb: 0.2 },
+  'Тип 3 (с Вя — выступом ягодиц)': { count: 4, rb: 0.35, rp: 0.15, rpb: 0, rz: 0.27, rzb: 0.23 },
+  'Фигура с Вж (выступом живота)': { count: 4, rb: 0.25, rp: 0.1, rpb: 0, rz: 0.35, rzb: 0.3 }
+};
+
+let pantsState = {
+  m: {
+    ot: 63.5, ob: 91.5, obed: 49, ok: 32, osh: 21.5,
+    ds: 25.7, dtk: 61.8, dsz: 105, dsb: 105.5, dsp: 104, di: 103
+  },
+  a: {
+    pt: 0.75, pb: 1, pobed: 5, pok: 7, posh: 11
+  },
+  figureType: 'Тип 2 (с Вб — выступом бедер)',
+  tyMethod: 'Расчет',
+  tkMethod: 'Расчет',
+  abdomen: 'Плоский',
+  buttocks: 'Уплощенные',
+  ppos: 0.5,
+  narrowing: 2,
+  crotchCurve: 0.5,
+  stretch: 1,
+  tyAdd: 1.5,
+  t32t6: 21.9
+};
+
+function buildPantsInputsUI() {
+  const mGrid = document.getElementById('pantsMeasurementsGrid');
+  const aGrid = document.getElementById('pantsAllowancesGrid');
+  if (!mGrid || !aGrid) return;
+
+  mGrid.innerHTML = PANTS_MEASUREMENTS_DEF.map(item => {
+    const val = pantsState.m[item.key] ?? item.defaultVal;
+    const halfHtml = item.hasHalf
+      ? `<span class="pants-half-hint" id="pantsHalf_${item.key}">Полуобхват: ${(val / 2).toFixed(2)} см</span>`
+      : '';
+    return `
+      <div class="pants-input-card">
+        <div class="pants-input-top">
+          <span>${escapeHtml(item.name)}</span>
+          <strong>${escapeHtml(item.code)}</strong>
+        </div>
+        <input type="number" step="0.1" data-pants-m="${item.key}" value="${val}">
+        ${halfHtml}
+      </div>
+    `;
+  }).join('');
+
+  aGrid.innerHTML = PANTS_ALLOWANCES_DEF.map(item => {
+    const val = pantsState.a[item.key] ?? item.defaultVal;
+    return `
+      <div class="pants-input-card">
+        <div class="pants-input-top">
+          <span>${escapeHtml(item.name)}</span>
+          <strong>${escapeHtml(item.code)}</strong>
+        </div>
+        <input type="number" step="0.05" data-pants-a="${item.key}" value="${val}">
+      </div>
+    `;
+  }).join('');
+}
+
+function syncPantsControlsFromState() {
+  PANTS_MEASUREMENTS_DEF.forEach(item => {
+    const el = document.querySelector(`[data-pants-m="${item.key}"]`);
+    if (el) el.value = pantsState.m[item.key];
+  });
+  PANTS_ALLOWANCES_DEF.forEach(item => {
+    const el = document.querySelector(`[data-pants-a="${item.key}"]`);
+    if (el) el.value = pantsState.a[item.key];
+  });
+  const figEl = document.getElementById('pantsFigureType');
+  const tyEl = document.getElementById('pantsTyMethod');
+  const tkEl = document.getElementById('pantsTkMethod');
+  const abdEl = document.getElementById('pantsAbdomen');
+  const butEl = document.getElementById('pantsButtocks');
+  const pposEl = document.getElementById('pantsPpos');
+  const narEl = document.getElementById('pantsNarrowing');
+  const croEl = document.getElementById('pantsCrotchCurve');
+  const strEl = document.getElementById('pantsStretch');
+  const tyaEl = document.getElementById('pantsTyAdd');
+  const t32El = document.getElementById('pantsT32T6');
+
+  if (figEl) figEl.value = pantsState.figureType;
+  if (tyEl) tyEl.value = pantsState.tyMethod;
+  if (tkEl) tkEl.value = pantsState.tkMethod;
+  if (abdEl) abdEl.value = pantsState.abdomen;
+  if (butEl) butEl.value = pantsState.buttocks;
+  if (pposEl) pposEl.value = pantsState.ppos;
+  if (narEl) narEl.value = pantsState.narrowing;
+  if (croEl) croEl.value = pantsState.crotchCurve;
+  if (strEl) strEl.value = pantsState.stretch;
+  if (tyaEl) tyaEl.value = pantsState.tyAdd;
+  if (t32El) t32El.value = pantsState.t32t6;
+}
+
+function computePantsModel() {
+  const m = pantsState.m;
+  const a = pantsState.a;
+  const st = m.ot / 2;
+  const sb = m.ob / 2;
+  const ok = m.ok;
+  const osh = m.osh;
+
+  const pt = a.pt;
+  const pb = a.pb;
+  const pok = a.pok;
+  const posh = a.posh;
+
+  const ppos = parseFloat(pantsState.ppos) || 0;
+  const narrowing = parseFloat(pantsState.narrowing) || 0;
+  const crotchCurve = parseFloat(pantsState.crotchCurve) || 0;
+  const stretch = parseFloat(pantsState.stretch) || 0;
+  const tyAddInput = parseFloat(pantsState.tyAdd) || 0;
+  const t32t6 = parseFloat(pantsState.t32t6) || 0;
+
+  const tyAddApplied = sb >= 50 ? 0 : tyAddInput;
+  const tn = m.di + 1;
+  const ty = pantsState.tyMethod === 'Расчет' ? (0.5 * sb + tyAddApplied) : m.ds;
+  const yab = ty / 3;
+  const bn = tn - (ty - yab);
+  const bkOrTk = pantsState.tkMethod === 'Расчет' ? (0.5 * bn - 0.5) : m.dtk;
+
+  const bb1Ded = pantsState.abdomen === 'Выступающий' ? 0 : (pantsState.buttocks === 'Выступающие' ? 2 : 1);
+  const bb1 = 0.5 * (sb + pb) - bb1Ded;
+  const b1b2 = 0.1 * (sb + pb) + 1.5;
+  const bb0 = 0.5 * (bb1 + b1b2);
+
+  const shk = (ok + pok) / 2;
+  const k0k1 = (shk - narrowing) / 2;
+  const shn = (osh + posh) / 2;
+  const n0n1 = (shn - narrowing) / 2;
+
+  const t1t10 = m.dsb - m.dsp;
+  const t1t11 = pantsState.abdomen === 'Выступающий' ? 0 : (pantsState.abdomen === 'Плоский' ? 1 : 0.5);
+  const rPant = yab - crotchCurve;
+  const sumV = (sb + pb) - (st + pt + ppos) - t1t11;
+
+  const figDef = PANTS_FIGURE_TABLES[pantsState.figureType] || PANTS_FIGURE_TABLES['Тип 2 (с Вб — выступом бедер)'];
+  const rbw = figDef.rb * sumV;
+  const rpw = figDef.rp * sumV;
+  const rpbw = figDef.rpb * sumV;
+  const rzw = figDef.rz * sumV;
+  const rzbw = figDef.rzb * sumV;
+
+  const t11t2 = 0.5 * (st + pt) + rpw + rpbw;
+  const t2t21 = m.dsb - m.dsz;
+
+  const k0k3 = (shk + narrowing) / 2;
+  const n0n3 = (shn + 2) / 2;
+  const t0t31Add = pantsState.buttocks === 'Уплощенные' ? 1 : (pantsState.buttocks === 'Выступающие' ? -1 : 0);
+  const t0t31 = 0.1 * sb + t0t31Add;
+
+  const balDed = pantsState.buttocks === 'Уплощенные' ? 2.5 : (pantsState.buttocks === 'Выступающие' ? 1 : 1.75);
+  const balance = 0.1 * sb - balDed;
+  const b31b5 = (sb + pb) - bb1;
+
+  const b1b4Add = pantsState.buttocks === 'Уплощенные' ? 0 : (pantsState.buttocks === 'Выступающие' ? 2 : 1);
+  const b1b4 = 0.2 * (sb + pb) + b1b4Add;
+  const ya4ya41 = stretch;
+  const r2ForT6 = 0.5 * (st + pt) + rzw + rzbw;
+
+  const t32t5One = 0.5 * t32t6;
+  const t32t5Two = t32t6 / 3;
+
+  const k1Diff = sumV - (rbw + rpw + rpbw + rzw + rzbw);
+  const k2SbTotal = bb1 + b31b5;
+  const k3SkTotal = 2 * k0k1 + 2 * k0k3;
+  const k4SnTotal = 2 * n0n1 + 2 * n0n3;
+
+  return {
+    st, sb, tn, ty, tyAddApplied, yab, bn, bkOrTk,
+    bb1, bb1Ded, b1b2, bb0, shk, k0k1, shn, n0n1,
+    t1t10, t1t11, rPant, sumV, figDef, rbw, rpw, rpbw, rzw, rzbw,
+    t11t2, t2t21, k0k3, n0n3, t0t31, t0t31Add, balance, balDed,
+    b31b5, b1b4, b1b4Add, ya4ya41, r2ForT6, t32t6, t32t5One, t32t5Two,
+    k1Diff, k2SbTotal, k3SkTotal, k4SnTotal
+  };
+}
+
+function renderPantsCalculator() {
+  const calc = computePantsModel();
+
+  PANTS_MEASUREMENTS_DEF.forEach(item => {
+    if (item.hasHalf) {
+      const hint = document.getElementById(`pantsHalf_${item.key}`);
+      if (hint) hint.textContent = `Полуобхват: ${((pantsState.m[item.key] || 0) / 2).toFixed(2)} см`;
+    }
+  });
+
+  const figBadge = document.getElementById('pantsFigureBadge');
+  if (figBadge) figBadge.textContent = pantsState.figureType.split('(')[0].trim();
+
+  const dartsBadge = document.getElementById('pantsDartsCountBadge');
+  if (dartsBadge) dartsBadge.textContent = `${calc.figDef.count} шт.`;
+
+  const dartsSummary = document.getElementById('pantsDartsSummary');
+  if (dartsSummary) {
+    dartsSummary.innerHTML = `
+      <div class="param-box"><div class="param-label">∑В (раствор)</div><div class="param-val accent">${calc.sumV.toFixed(2)}</div></div>
+      <div class="param-box"><div class="param-label">Боковая (Рб.в)</div><div class="param-val">${calc.rbw.toFixed(2)}</div></div>
+      <div class="param-box"><div class="param-label">Передняя (Рп.в)</div><div class="param-val">${calc.rpw.toFixed(2)}</div></div>
+      <div class="param-box"><div class="param-label">Перед.-бок. (Рпб.в)</div><div class="param-val">${calc.rpbw.toFixed(2)}</div></div>
+      <div class="param-box"><div class="param-label">Задняя (Рз.в)</div><div class="param-val">${calc.rzw.toFixed(2)}</div></div>
+      <div class="param-box"><div class="param-label">Зад.-бок. (Рзб.в)</div><div class="param-val">${calc.rzbw.toFixed(2)}</div></div>
+    `;
+  }
+
+  const groups = [
+    {
+      title: 'I. Начальное построение базисной сетки',
+      items: [
+        { code: 'ТН', name: 'Длина брюк (Ди + 1 см)', val: calc.tn.toFixed(2), meta: 'Вниз от Т → Н' },
+        { code: 'ТЯ', name: `Высота сидения (${pantsState.tyMethod})`, val: calc.ty.toFixed(2), meta: `Добавка: ${calc.tyAddApplied.toFixed(2)} см` },
+        { code: 'ЯБ', name: 'Положение линии бедер (ТЯ / 3)', val: calc.yab.toFixed(2), meta: 'Вверх от Я → Б' },
+        { code: 'БН', name: 'Вспом. отрезок БН (ТН − (ТЯ − ЯБ))', val: calc.bn.toFixed(2), meta: 'Для расчёта колена' },
+        { code: pantsState.tkMethod === 'Расчет' ? 'БК' : 'ТК', name: 'Положение линии колена', val: calc.bkOrTk.toFixed(2), meta: pantsState.tkMethod === 'Расчет' ? 'От Б вниз' : 'От Т вниз' }
+      ]
+    },
+    {
+      title: 'II. Построение передней части брюк (ПП)',
+      items: [
+        { code: 'ББ1', name: 'Ширина ПП по линии бедер', val: calc.bb1.toFixed(2), meta: `Вычет: ${calc.bb1Ded} см` },
+        { code: 'Б1Б2', name: 'Ширина шага ПП по линии бедер', val: calc.b1b2.toFixed(2), meta: '0,1×(Сб+Пб) + 1,5' },
+        { code: 'ББ0', name: 'Положение линии сгиба (стрелки)', val: calc.bb0.toFixed(2), meta: '0,5×(ББ1 + Б1Б2)' },
+        { code: 'Шк', name: 'Ширина брюк в области колена', val: calc.shk.toFixed(2), meta: '(Ок + Пок)/2' },
+        { code: 'К0К1=К0К2', name: 'Ширина ПП на уровне колена', val: calc.k0k1.toFixed(2), meta: `Вычет: ${calc.narrowing} см` },
+        { code: 'Шн', name: 'Ширина брюк внизу', val: calc.shn.toFixed(2), meta: '(Ощ + Пощ)/2' },
+        { code: 'Н0Н1=Н0Н2', name: 'Ширина ПП внизу', val: calc.n0n1.toFixed(2), meta: `Вычет: ${calc.narrowing} см` },
+        { code: 'Т1Т10', name: 'Уровень талии спереди (Дсб − Дсп)', val: calc.t1t10.toFixed(2), meta: '+ вниз / − вверх от Т1' },
+        { code: 'Т1Т11', name: 'Отведение средней линии спереди', val: calc.t1t11.toFixed(2), meta: pantsState.abdomen },
+        { code: 'R1=R2', name: 'Радиус дуг линии банта (ЯБ − вычет)', val: calc.rPant.toFixed(2), meta: `Вычет: ${calc.crotchCurve} см` },
+        { code: 'Т11Т2', name: 'Ширина ПП на уровне талии', val: calc.t11t2.toFixed(2), meta: '0,5×(Ст+Пт)+Рп.в+Рпб.в' },
+        { code: 'Т2Т21', name: 'Вершина боковой линии ПП (Дсб − Дсз)', val: calc.t2t21.toFixed(2), meta: '+ вверх / − вниз от Т2' }
+      ]
+    },
+    {
+      title: 'III. Построение задней части брюк (ЗП)',
+      items: [
+        { code: 'К0К3=К0К4', name: 'Ширина ЗП на уровне колена', val: calc.k0k3.toFixed(2), meta: `+${calc.narrowing} см к Шк` },
+        { code: 'Н0Н3=Н0Н4', name: 'Ширина ЗП внизу', val: calc.n0n3.toFixed(2), meta: '(Шн + 2)/2' },
+        { code: 'Т0Т31', name: 'Положение средней линии сзади', val: calc.t0t31.toFixed(2), meta: `0,1×Сб ${calc.t0t31Add >= 0 ? '+' : '−'} ${Math.abs(calc.t0t31Add)}` },
+        { code: 'Т31Т32', name: 'Баланс брюк (Т31Т32 = Б3Б31)', val: calc.balance.toFixed(2), meta: `0,1×Сб − ${calc.balDed}` },
+        { code: 'Б31Б5', name: 'Ширина ЗП на уровне бедер', val: calc.b31b5.toFixed(2), meta: '(Сб + Пб) − ББ1' },
+        { code: 'Б1Б4', name: 'Ширина шага ЗП на уровне бедер', val: calc.b1b4.toFixed(2), meta: `0,2×(Сб+Пб) + ${calc.b1b4Add}` },
+        { code: 'Я4Я41', name: 'Оттяжка вершины шаговой линии ЗП', val: calc.ya4ya41.toFixed(2), meta: 'Вниз по Я4К4' },
+        { code: 'R2 (Т6)', name: 'Ширина ЗП на уровне талии (дуга R2)', val: calc.r2ForT6.toFixed(2), meta: '0,5×(Ст+Пт)+Рз.в+Рзб.в' },
+        { code: 'Т32Т5 (1)', name: 'Осевая задней вытачки (1 задняя)', val: calc.t32t5One.toFixed(2), meta: `0,5 × ${calc.t32t6.toFixed(2)}` },
+        { code: 'Т32Т5 (2)', name: 'Осевые задней и заднебок. (2 вытачки)', val: calc.t32t5Two.toFixed(2), meta: `${calc.t32t6.toFixed(2)} / 3` }
+      ]
+    },
+    {
+      title: 'IV. Контрольные проверки баланса и ширины',
+      items: [
+        { code: 'К1', name: 'Невязка распределения вытачек (цель: 0.00)', val: calc.k1Diff.toFixed(2), meta: Math.abs(calc.k1Diff) < 0.01 ? '✔ Норма' : '⚠ Проверьте' },
+        { code: 'К2', name: 'Суммарная ширина по бёдрам (ББ1 + Б31Б5)', val: calc.k2SbTotal.toFixed(2), meta: `Сб+Пб = ${(calc.sb + pantsState.a.pb).toFixed(2)}` },
+        { code: 'К3', name: 'Суммарная ширина по колену (ПП + ЗП)', val: calc.k3SkTotal.toFixed(2), meta: `Ок+Пок = ${(pantsState.m.ok + pantsState.a.pok).toFixed(2)}` },
+        { code: 'К4', name: 'Суммарная ширина внизу (ПП + ЗП)', val: calc.k4SnTotal.toFixed(2), meta: `Ощ+Пощ = ${(pantsState.m.osh + pantsState.a.posh).toFixed(2)}` }
+      ]
+    }
+  ];
+
+  const segContainer = document.getElementById('pantsSegmentsList');
+  if (segContainer) {
+    segContainer.innerHTML = groups.map(grp => `
+      <div class="pants-group-title">${escapeHtml(grp.title)}</div>
+      ${grp.items.map(it => `
+        <div class="measure-row">
+          <div class="measure-main">
+            <div class="measure-code-badge">${escapeHtml(it.code)}</div>
+            <div class="measure-info">
+              <div class="measure-name">${escapeHtml(it.name)}</div>
+              <div class="measure-details"><span>${escapeHtml(it.meta)}</span></div>
+            </div>
+          </div>
+          <div class="measure-res-box">
+            <span class="measure-res-val">${escapeHtml(it.val)}</span><span class="measure-res-unit">см</span>
+          </div>
+        </div>
+      `).join('')}
+    `).join('');
+  }
+
+  renderPantsAlgorithm(calc);
+}
+
+function renderPantsAlgorithm(calc) {
+  const algoList = document.getElementById('pantsAlgorithmList');
+  if (!algoList) return;
+
+  const steps = [
+    { n: '01', f: 'Прямой угол в т. Т', v: '—', d: 'Проводим вертикаль вниз и горизонталь вправо из т. Т.' },
+    { n: '02', f: `ТН = Ди + 1 = ${pantsState.m.di.toFixed(2)} + 1`, v: `${calc.tn.toFixed(2)} см`, d: 'Вниз по вертикали от т. Т → т. Н.' },
+    { n: '03', f: pantsState.tyMethod === 'Расчет' ? `ТЯ = 0,5×${calc.sb.toFixed(2)} + ${calc.tyAddApplied.toFixed(2)}` : `ТЯ = Дс = ${pantsState.m.ds.toFixed(2)}`, v: `${calc.ty.toFixed(2)} см`, d: 'Вниз по вертикали от т. Т → т. Я.' },
+    { n: '04', f: `ЯБ = ТЯ / 3 = ${calc.ty.toFixed(2)} / 3`, v: `${calc.yab.toFixed(2)} см`, d: 'Вверх по вертикали от т. Я → т. Б.' },
+    { n: '05', f: pantsState.tkMethod === 'Расчет' ? `БК = 0,5×${calc.bn.toFixed(2)} − 0,5` : `ТК = Дтк = ${pantsState.m.dtk.toFixed(2)}`, v: `${calc.bkOrTk.toFixed(2)} см`, d: 'Откладываем положение линии колена → т. К.' },
+    { n: '06', f: 'Горизонтали от Б, Я, К, Н', v: '—', d: 'Проводим прямые вправо перпендикулярно линии ТН.' },
+    { n: '07', f: `ББ1 = 0,5×(${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) − ${calc.bb1Ded}`, v: `${calc.bb1.toFixed(2)} см`, d: 'Вправо по горизонтали от т. Б → т. Б1.' },
+    { n: '08', f: `Б1Б2 = 0,1×(${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) + 1,5`, v: `${calc.b1b2.toFixed(2)} см`, d: 'Вправо от т. Б1 по горизонтали → т. Б2.' },
+    { n: '10', f: `ББ0 = 0,5×(${calc.bb1.toFixed(2)} + ${calc.b1b2.toFixed(2)})`, v: `${calc.bb0.toFixed(2)} см`, d: 'Вправо по горизонтали от т. Б → т. Б0 (линия сгиба).' },
+    { n: '13', f: `К0К1 = К0К2 = (${calc.shk.toFixed(2)} − ${calc.narrowing.toFixed(2)}) / 2`, v: `${calc.k0k1.toFixed(2)} см`, d: 'Влево и вправо от т. К0 по линии колена → К1 и К2.' },
+    { n: '17', f: `Н0Н1 = Н0Н2 = (${calc.shn.toFixed(2)} − ${calc.narrowing.toFixed(2)}) / 2`, v: `${calc.n0n1.toFixed(2)} см`, d: 'Влево и вправо от т. Н0 по линии низа → Н1 и Н2.' },
+    { n: '20', f: `Т1Т10 = Дсб − Дсп = ${pantsState.m.dsb.toFixed(2)} − ${pantsState.m.dsp.toFixed(2)}`, v: `${calc.t1t10.toFixed(2)} см`, d: 'От т. Т1 вниз (при «+») или вверх (при «−») → т. Т10.' },
+    { n: '21', f: `Т1Т11 (${pantsState.abdomen})`, v: `${calc.t1t11.toFixed(2)} см`, d: 'Влево по горизонтали от т. Т1 → т. Т11.' },
+    { n: '23', f: `R1 = R2 = ЯБ − ${calc.crotchCurve.toFixed(2)}`, v: `${calc.rPant.toFixed(2)} см`, d: 'Пересечение дуг из Б1 и Я2 даёт вспомогательную т. «1».' },
+    { n: '26', f: `∑В = (${calc.sb.toFixed(2)}+${pantsState.a.pb.toFixed(2)}) − (${calc.st.toFixed(2)}+${pantsState.a.pt.toFixed(2)}+${calc.ppos.toFixed(2)}) − ${calc.t1t11.toFixed(2)}`, v: `${calc.sumV.toFixed(2)} см`, d: `Рп.в = ${calc.rpw.toFixed(2)} см, Рпб.в = ${calc.rpbw.toFixed(2)} см.` },
+    { n: '30', f: `Т11Т2 = 0,5×(${calc.st.toFixed(2)} + ${pantsState.a.pt.toFixed(2)}) + ${calc.rpw.toFixed(2)} + ${calc.rpbw.toFixed(2)}`, v: `${calc.t11t2.toFixed(2)} см`, d: 'Влево от т. Т11 → т. Т2.' },
+    { n: '32', f: `Т2Т21 = Дсб − Дсз = ${pantsState.m.dsb.toFixed(2)} − ${pantsState.m.dsz.toFixed(2)}`, v: `${calc.t2t21.toFixed(2)} см`, d: 'Вверх или вниз от т. Т2 → т. Т21.' },
+    { n: '41', f: `К0К3 = К0К4 = (${calc.shk.toFixed(2)} + ${calc.narrowing.toFixed(2)}) / 2`, v: `${calc.k0k3.toFixed(2)} см`, d: 'Влево и вправо от т. К0 → т. К3 и К4.' },
+    { n: '42', f: `Н0Н3 = Н0Н4 = (${calc.shn.toFixed(2)} + 2) / 2`, v: `${calc.n0n3.toFixed(2)} см`, d: 'Влево и вправо от т. Н0 → т. Н3 и Н4.' },
+    { n: '44', f: `Т0Т31 = 0,1×${calc.sb.toFixed(2)} ${calc.t0t31Add >= 0 ? '+' : '−'} ${Math.abs(calc.t0t31Add)}`, v: `${calc.t0t31.toFixed(2)} см`, d: 'Вправо от т. Т0 по горизонтали → т. Т31.' },
+    { n: '46–48', f: `Т31Т32 = Б3Б31 = 0,1×${calc.sb.toFixed(2)} − ${calc.balDed}`, v: `${calc.balance.toFixed(2)} см`, d: 'Вверх от Т31 → Т32; по Б3Т32 от Б3 вверх → Б31.' },
+    { n: '50', f: `Б31Б5 = (${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) − ${calc.bb1.toFixed(2)}`, v: `${calc.b31b5.toFixed(2)} см`, d: 'Засечка из т. Б31 на линию бёдер → т. Б5.' },
+    { n: '52', f: `Б1Б4 = 0,2×(${calc.sb.toFixed(2)} + ${pantsState.a.pb.toFixed(2)}) + ${calc.b1b4Add}`, v: `${calc.b1b4.toFixed(2)} см`, d: 'Вправо от т. Б1 → т. Б4.' },
+    { n: '54', f: `Я4Я41 = ${calc.ya4ya41.toFixed(2)} см`, v: `${calc.ya4ya41.toFixed(2)} см`, d: 'Вниз от т. Я4 по отрезку Я4К4 → т. Я41.' },
+    { n: '60', f: `R2 = 0,5×(${calc.st.toFixed(2)} + ${pantsState.a.pt.toFixed(2)}) + ${calc.rzw.toFixed(2)} + ${calc.rzbw.toFixed(2)}`, v: `${calc.r2ForT6.toFixed(2)} см`, d: 'Пересечение дуги R1=БТ21 (из Б5) и R2 (из Т32) → т. Т6.' },
+    { n: '62–63', f: `Т32Т6 = ${calc.t32t6.toFixed(2)} см (1 выт.: ${calc.t32t5One.toFixed(2)}; 2 выт.: ${calc.t32t5Two.toFixed(2)})`, v: `${calc.t32t5Two.toFixed(2)} см`, d: 'Положение осей задних вытачек от т. Т32.' }
+  ];
+
+  algoList.innerHTML = steps.map(s => `
+    <div class="pants-algo-step">
+      <div class="pants-algo-head">
+        <span class="pants-algo-num">П. ${escapeHtml(s.n)}</span>
+        <span class="pants-algo-val">${escapeHtml(s.v)}</span>
+      </div>
+      <div class="pants-algo-formula">${escapeHtml(s.f)}</div>
+      <div class="pants-algo-desc">${escapeHtml(s.d)}</div>
+    </div>
+  `).join('');
+}
+
+function getPantsTextString() {
+  const calc = computePantsModel();
+  return [
+    '👖 БК БРЮК (ПО МЕТОДИКЕ Л. В. КОЧЕСОВОЙ)',
+    `Фигура: ${pantsState.figureType}`,
+    `Мерки: От=${pantsState.m.ot}, Об=${pantsState.m.ob}, Дс=${pantsState.m.ds}, Дтк=${pantsState.m.dtk}, Дсз=${pantsState.m.dsz}, Дсб=${pantsState.m.dsb}, Дсп=${pantsState.m.dsp}, Ди=${pantsState.m.di}`,
+    `Вытачки: ∑В=${calc.sumV.toFixed(2)} | Рб.в=${calc.rbw.toFixed(2)} | Рп.в=${calc.rpw.toFixed(2)} | Рпб.в=${calc.rpbw.toFixed(2)} | Рз.в=${calc.rzw.toFixed(2)} | Рзб.в=${calc.rzbw.toFixed(2)}`,
+    `Отрезки: ТН=${calc.tn.toFixed(2)}, ТЯ=${calc.ty.toFixed(2)}, ЯБ=${calc.yab.toFixed(2)}, БК/ТК=${calc.bkOrTk.toFixed(2)}, ББ1=${calc.bb1.toFixed(2)}, Б1Б2=${calc.b1b2.toFixed(2)}, Т11Т2=${calc.t11t2.toFixed(2)}, Баланс=${calc.balance.toFixed(2)}, Б31Б5=${calc.b31b5.toFixed(2)}, Б1Б4=${calc.b1b4.toFixed(2)}, R2(Т6)=${calc.r2ForT6.toFixed(2)}`
+  ].join('\n');
+}
+
+function savePantsState() {
+  lastLocalWriteTime = Date.now();
+  safeSetLocalStorage(PANTS_STORAGE_KEY, JSON.stringify(pantsState));
+  markDirtyAndPush('pantsState', false);
+}
+
+function loadPantsState() {
+  try {
+    const raw = localStorage.getItem(PANTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        pantsState = {
+          ...pantsState,
+          ...parsed,
+          m: { ...pantsState.m, ...(parsed.m || {}) },
+          a: { ...pantsState.a, ...(parsed.a || {}) }
+        };
+      }
+    }
+  } catch (e) { console.error(e); }
+}
+
+function initPantsCalculator() {
+  buildPantsInputsUI();
+  loadPantsState();
+  syncPantsControlsFromState();
+  renderPantsCalculator();
+
+  if (tabContentPants) {
+    tabContentPants.addEventListener('input', (e) => {
+      const mKey = e.target.dataset.pantsM;
+      const aKey = e.target.dataset.pantsA;
+      if (mKey) {
+        pantsState.m[mKey] = parseFloat(e.target.value) || 0;
+        renderPantsCalculator();
+        savePantsState();
+        return;
+      }
+      if (aKey) {
+        pantsState.a[aKey] = parseFloat(e.target.value) || 0;
+        renderPantsCalculator();
+        savePantsState();
+        return;
+      }
+      if (e.target.id === 'pantsPpos') pantsState.ppos = parseFloat(e.target.value) || 0;
+      else if (e.target.id === 'pantsNarrowing') pantsState.narrowing = parseFloat(e.target.value) || 0;
+      else if (e.target.id === 'pantsCrotchCurve') pantsState.crotchCurve = parseFloat(e.target.value) || 0;
+      else if (e.target.id === 'pantsStretch') pantsState.stretch = parseFloat(e.target.value) || 0;
+      else if (e.target.id === 'pantsTyAdd') pantsState.tyAdd = parseFloat(e.target.value) || 0;
+      else if (e.target.id === 'pantsT32T6') pantsState.t32t6 = parseFloat(e.target.value) || 0;
+      else return;
+
+      renderPantsCalculator();
+      savePantsState();
+    });
+
+    tabContentPants.addEventListener('change', (e) => {
+      if (e.target.id === 'pantsFigureType') pantsState.figureType = e.target.value;
+      else if (e.target.id === 'pantsTyMethod') pantsState.tyMethod = e.target.value;
+      else if (e.target.id === 'pantsTkMethod') pantsState.tkMethod = e.target.value;
+      else if (e.target.id === 'pantsAbdomen') pantsState.abdomen = e.target.value;
+      else if (e.target.id === 'pantsButtocks') pantsState.buttocks = e.target.value;
+      else return;
+
+      renderPantsCalculator();
+      savePantsState();
+    });
+  }
+
+  const subCalcBtn = document.getElementById('pantsSubCalcBtn');
+  const subAlgoBtn = document.getElementById('pantsSubAlgoBtn');
+  const calcSec = document.getElementById('pantsCalcSection');
+  const algoSec = document.getElementById('pantsAlgoSection');
+
+  if (subCalcBtn && subAlgoBtn && calcSec && algoSec) {
+    subCalcBtn.addEventListener('click', () => {
+      subCalcBtn.classList.add('active');
+      subAlgoBtn.classList.remove('active');
+      calcSec.style.display = 'block';
+      algoSec.style.display = 'none';
+    });
+    subAlgoBtn.addEventListener('click', () => {
+      subAlgoBtn.classList.add('active');
+      subCalcBtn.classList.remove('active');
+      calcSec.style.display = 'none';
+      algoSec.style.display = 'block';
+    });
+  }
+
+  const resetBtn = document.getElementById('pantsResetBtn');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      pantsState = {
+        m: { ot: 63.5, ob: 91.5, obed: 49, ok: 32, osh: 21.5, ds: 25.7, dtk: 61.8, dsz: 105, dsb: 105.5, dsp: 104, di: 103 },
+        a: { pt: 0.75, pb: 1, pobed: 5, pok: 7, posh: 11 },
+        figureType: 'Тип 2 (с Вб — выступом бедер)',
+        tyMethod: 'Расчет',
+        tkMethod: 'Расчет',
+        abdomen: 'Плоский',
+        buttocks: 'Уплощенные',
+        ppos: 0.5,
+        narrowing: 2,
+        crotchCurve: 0.5,
+        stretch: 1,
+        tyAdd: 1.5,
+        t32t6: 21.9
+      };
+      syncPantsControlsFromState();
+      renderPantsCalculator();
+      savePantsState();
+      showToast('Сброшено к значениям из таблицы');
+    });
+  }
+
+  const copyBtn = document.getElementById('pantsCopyBtn');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', () => {
+      navigator.clipboard.writeText(getPantsTextString())
+        .then(() => showToast('Расчёт БК брюк скопирован!'))
+        .catch(() => showToast('Ошибка копирования'));
+    });
+  }
+
+  const printBtn = document.getElementById('pantsPrintBtn');
+  if (printBtn) {
+    printBtn.addEventListener('click', () => {
+      const calc = computePantsModel();
+      const dateStr = new Date().toLocaleDateString('ru-RU');
+      const rows = [
+        ['ТН', 'Длина брюк', `${calc.tn.toFixed(2)} см`],
+        ['ТЯ', 'Высота сидения', `${calc.ty.toFixed(2)} см`],
+        ['ЯБ', 'Положение линии бёдер', `${calc.yab.toFixed(2)} см`],
+        ['БК / ТК', 'Положение линии колена', `${calc.bkOrTk.toFixed(2)} см`],
+        ['ББ1', 'Ширина ПП по бёдрам', `${calc.bb1.toFixed(2)} см`],
+        ['Б1Б2', 'Ширина шага ПП', `${calc.b1b2.toFixed(2)} см`],
+        ['∑В', 'Суммарный раствор вытачек', `${calc.sumV.toFixed(2)} см`],
+        ['Т11Т2', 'Ширина ПП по талии', `${calc.t11t2.toFixed(2)} см`],
+        ['Т31Т32', 'Баланс брюк', `${calc.balance.toFixed(2)} см`],
+        ['Б31Б5', 'Ширина ЗП по бёдрам', `${calc.b31b5.toFixed(2)} см`],
+        ['Б1Б4', 'Ширина шага ЗП по бёдрам', `${calc.b1b4.toFixed(2)} см`],
+        ['R2 (Т6)', 'Ширина ЗП по талии', `${calc.r2ForT6.toFixed(2)} см`]
+      ].map(([c, n, v]) => `<tr><td><strong>${c}</strong></td><td>${n}</td><td style="text-align:right;font-weight:700;">${v}</td></tr>`).join('');
+
+      triggerNativePrint(`
+        <div class="print-top-bar">
+          <div>
+            <h1>👖 БК брюк — ${escapeHtml(pantsState.figureType)}</h1>
+            <div class="print-sub">Расчёт по методике Л. В. Кочесовой • ALËNA GRASS</div>
+          </div>
+          <div style="font-size:10pt;color:#475569;">Дата: ${dateStr}</div>
+        </div>
+        <table class="print-table">
+          <thead><tr><th>Обозн.</th><th>Параметр / Участок</th><th style="text-align:right;">Величина</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `);
+    });
+  }
+}
+
+// ==========================================
 // 5. УМНАЯ СИНХРОНИЗАЦИЯ FIREBASE + JSZip БЭКАПЫ
 // ==========================================
 const FIREBASE_BASE_URL = 'https://alena-grass-default-rtdb.europe-west1.firebasedatabase.app/user_data';
@@ -1426,12 +1966,14 @@ async function pushToCloud(isImmediate = false, forceFull = false) {
         payload.collapsedState = collapsedState;
         payload.savedCalcsState = savedCalcsState;
         payload.projectsState = projectsState;
+        payload.pantsState = pantsState;
       } else {
         if (dirtyBranches.has('calc')) payload.calc = { h: heightInput.value, og: bustInput.value, ob: hipsInput.value };
         if (dirtyBranches.has('lessonsState')) payload.lessonsState = lessonsState;
         if (dirtyBranches.has('collapsedState')) payload.collapsedState = collapsedState;
         if (dirtyBranches.has('savedCalcsState')) payload.savedCalcsState = savedCalcsState;
         if (dirtyBranches.has('projectsState')) payload.projectsState = projectsState;
+        if (dirtyBranches.has('pantsState')) payload.pantsState = pantsState;
       }
       dirtyBranches.clear();
 
@@ -1500,6 +2042,17 @@ async function pullFromCloud(forceFullPull = false) {
           safeSetLocalStorage(PROJECTS_STORAGE_KEY, JSON.stringify(projectsState));
           renderProjects();
         }
+        if (data.pantsState) {
+          pantsState = {
+            ...pantsState,
+            ...data.pantsState,
+            m: { ...pantsState.m, ...(data.pantsState.m || {}) },
+            a: { ...pantsState.a, ...(data.pantsState.a || {}) }
+          };
+          safeSetLocalStorage(PANTS_STORAGE_KEY, JSON.stringify(pantsState));
+          syncPantsControlsFromState();
+          renderPantsCalculator();
+        }
         if (data.calc) {
           if (data.calc.h) heightInput.value = data.calc.h;
           if (data.calc.og) bustInput.value = data.calc.og;
@@ -1528,10 +2081,10 @@ if (exportZipBtn) {
     }
     showToast('Формирование ZIP архива...');
     const zip = new JSZip();
-    const payload = { app: 'ALENA_GRASS', updatedAt: Date.now(), calc: { h: heightInput.value, og: bustInput.value, ob: hipsInput.value }, lessonsState, collapsedState, savedCalcsState, projectsState };
-    
+    const payload = { app: 'ALENA_GRASS', updatedAt: Date.now(), calc: { h: heightInput.value, og: bustInput.value, ob: hipsInput.value }, lessonsState, collapsedState, savedCalcsState, projectsState, pantsState };
+
     zip.file("data.json", JSON.stringify(payload, null, 2));
-    
+
     const imgFolder = zip.folder("photos");
     projectsState.forEach((proj, pIdx) => {
       const projFolderName = `${pIdx + 1}_${(proj.name || 'project').replace(/[^a-zA-Zа-яА-Я0-9_-]/g, '_')}`;
@@ -1565,7 +2118,7 @@ if (exportZipBtn) {
 }
 
 exportBackupFileBtn.addEventListener('click', () => {
-  const payload = { app: 'ALENA_GRASS', updatedAt: Date.now(), calc: { h: heightInput.value, og: bustInput.value, ob: hipsInput.value }, lessonsState, collapsedState, savedCalcsState, projectsState };
+  const payload = { app: 'ALENA_GRASS', updatedAt: Date.now(), calc: { h: heightInput.value, og: bustInput.value, ob: hipsInput.value }, lessonsState, collapsedState, savedCalcsState, projectsState, pantsState };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = `alena_grass_backup_${new Date().toISOString().slice(0, 10)}.json`; a.click();
@@ -1577,7 +2130,7 @@ importBackupFileBtn.addEventListener('click', () => modalBackupFileInput.click()
 modalBackupFileInput.addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  
+
   if (file.name.endsWith('.zip')) {
     if (!window.JSZip) { alert('JSZip не загружен'); return; }
     showToast('Чтение ZIP архива...');
@@ -1622,6 +2175,17 @@ function applyImportedData(imported) {
   if (imported.collapsedState) collapsedState = imported.collapsedState;
   if (imported.savedCalcsState) savedCalcsState = imported.savedCalcsState;
   if (imported.projectsState || imported.projects) projectsState = imported.projectsState || imported.projects;
+  if (imported.pantsState) {
+    pantsState = {
+      ...pantsState,
+      ...imported.pantsState,
+      m: { ...pantsState.m, ...(imported.pantsState.m || {}) },
+      a: { ...pantsState.a, ...(imported.pantsState.a || {}) }
+    };
+    savePantsState();
+    syncPantsControlsFromState();
+    renderPantsCalculator();
+  }
   if (imported.calc) {
     if (imported.calc.h) heightInput.value = imported.calc.h;
     if (dataCalcCheck(imported.calc.og)) bustInput.value = imported.calc.og;
@@ -1636,7 +2200,6 @@ function dataCalcCheck(val) {
   return val !== undefined && val !== null;
 }
 
-// Автоматическая фоновая отправка при восстановлении интернета (Offline-first)
 window.addEventListener('online', () => {
   if (dirtyBranches.size > 0) {
     pushToCloud(true, false);
@@ -1663,6 +2226,7 @@ if ('serviceWorker' in navigator) {
   renderProjects();
   loadDiaryState();
   renderDiary();
+  initPantsCalculator();
   setTimeout(() => pullFromCloud(false), 250);
 })();
 
