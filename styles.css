@@ -695,11 +695,14 @@ html[data-theme="light"] .pwa-banner-sub {
   }
 
   #pantsFigureBadge {
-    white-space: nowrap;
+    white-space: nowrap !important;
     flex-shrink: 0;
     min-width: 72px;
     justify-content: center;
     text-align: center;
+    word-break: keep-all;
+    overflow-wrap: normal;
+    hyphens: none;
   }
 }
 
