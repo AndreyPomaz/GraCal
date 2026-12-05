@@ -567,6 +567,9 @@ html[data-theme="high-contrast"] .status-select-badge {
   color: var(--accent);
   padding: 2px 8px;
   border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
 }
 
 .container {
@@ -626,6 +629,81 @@ html[data-theme="light"] .pwa-banner-sub {
   .pwa-banner {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .header-content {
+    align-items: flex-start;
+  }
+
+  .logo-area {
+    flex: 1;
+  }
+
+  .subtitle {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    font-size: 0.7rem;
+    line-height: 1.2;
+  }
+
+  .header-controls {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .diary-actions-group {
+    display: grid;
+    grid-template-columns: minmax(96px, 116px) repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .diary-actions-group .btn,
+  .diary-actions-group .diary-filter-select {
+    width: 100%;
+    min-width: 0;
+    padding: 7px 6px;
+    font-size: 0.72rem;
+    line-height: 1.2;
+  }
+
+  .diary-actions-group .btn {
+    white-space: nowrap;
+  }
+
+  #resetDiaryBtn {
+    grid-column: 2 / 4;
+  }
+
+  .project-meta-row {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .project-attempt-count {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .project-meta-row .proj-btn-small {
+    width: auto;
+    padding: 5px 10px;
+    font-size: 0.68rem;
+  }
+
+  #pantsFigureBadge {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .pants-main-title {
+    font-size: 0.72rem;
+    line-height: 1.2;
   }
 }
 
@@ -859,6 +937,14 @@ button.btn-primary, label.btn-primary {
   background: rgba(56, 189, 248, 0.12);
 }
 
+.diary-filter-select {
+  flex: 0 0 auto;
+  min-width: 0;
+  font-size: 0.72rem;
+  padding: 7px 10px;
+  min-height: var(--control-h-sm);
+}
+
 /* Калькулятор брюк Кочесовой */
 .pants-grid-2 {
   display: grid;
@@ -877,6 +963,27 @@ button.btn-primary, label.btn-primary {
   font-weight: 700;
   color: var(--accent);
   margin-bottom: 8px;
+}
+
+.pants-card-title {
+  align-items: flex-start;
+}
+
+.pants-main-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.2;
+}
+
+.pants-main-title-line1,
+.pants-main-title-line2 {
+  display: block;
+}
+
+#pantsFigureBadge {
+  align-self: flex-start;
+  margin-top: 0;
 }
 
 .pants-inputs-grid {

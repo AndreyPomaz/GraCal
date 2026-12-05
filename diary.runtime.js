@@ -41,10 +41,9 @@
   const debouncedDiaryRender = debounce(renderDiary, 140);
   bindEvent(searchDiaryInput, 'input', debouncedDiaryRender);
 
-  if (diaryFilterAllBtn) diaryFilterAllBtn.addEventListener('click', () => setDiaryQuickFilter('all'));
-  if (diaryFilterPendingBtn) diaryFilterPendingBtn.addEventListener('click', () => setDiaryQuickFilter('pending'));
-  if (diaryFilterSoonBtn) diaryFilterSoonBtn.addEventListener('click', () => setDiaryQuickFilter('soon'));
-  if (diaryFilterDoneBtn) diaryFilterDoneBtn.addEventListener('click', () => setDiaryQuickFilter('done'));
+  bindEvent(diaryQuickFilterSelect, 'change', (event) => {
+    setDiaryQuickFilter(event.target.value || 'all');
+  });
 
   bindEvent(document.getElementById('collapseAllBtn'), 'click', () => {
     window.courseBlocksData.forEach((b) => {
