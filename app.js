@@ -2,7 +2,55 @@
 // 1. УТИЛИТЫ И ХРАНИЛИЩЕ INDEXEDDB
 // ==========================================
 let lastLocalWriteTime = 0;
-let lastKnownCloudTimestamp = Number(localStorage.getItem('grass_last_cloud_ts') || 0);
+const STORAGE_KEYS = window.AppStorageKeys || {
+  calcHeight: 'grass_calc_h_v3_1',
+  calcBust: 'grass_calc_og_v3_1',
+  calcHips: 'grass_calc_ob_v3_1',
+  savedCalcs: 'alena_grass_saved_calcs_v1',
+  projects: 'alena_grass_projects_folders_v1',
+  lessons: 'alena_grass_lessons_status_v1',
+  collapsed: 'alena_grass_collapsed_blocks_v1',
+  pants: 'alena_grass_pants_kochesova_v1',
+  themeMode: 'alena_grass_theme_mode_v1',
+  lastCloudTs: 'grass_last_cloud_ts',
+  pwaBannerDismissedUntil: 'alena_grass_pwa_banner_dismissed_until_v1',
+  pwaInstallEvents: 'alena_grass_pwa_install_events_v1',
+  backupMeta: 'alena_grass_backup_meta_v1',
+  backupReminderSilentUntil: 'alena_grass_backup_reminder_silent_until_v1'
+};
+
+const Dom = window.AppDom || {
+  byId: (id) => document.getElementById(id),
+  on: (el, eventName, handler, options) => {
+    if (!el || typeof el.addEventListener !== 'function') return false;
+    el.addEventListener(eventName, handler, options);
+    return true;
+  },
+  text: (el, value) => {
+    if (!el) return false;
+    el.textContent = value;
+    return true;
+  }
+};
+
+const CalcUtils = (window.AppModules && window.AppModules.calc) || {};
+const ProjectsUtils = (window.AppModules && window.AppModules.projects) || {};
+const PantsUtils = (window.AppModules && window.AppModules.pants) || {};
+const SyncUtilsExternal = (window.AppModules && window.AppModules.sync) || {};
+
+function bindEvent(el, eventName, handler, options) {
+  return Dom.on(el, eventName, handler, options);
+}
+
+function hasRequiredDomRefs(refMap) {
+  return Object.entries(refMap).every(([name, value]) => {
+    if (value) return true;
+    console.warn(`Missing DOM ref: ${name}`);
+    return false;
+  });
+}
+
+let lastKnownCloudTimestamp = Number(localStorage.getItem(STORAGE_KEYS.lastCloudTs) || 0);
 let isFilePickerOpen = false;
 
 const IDB_NAME = 'AlenaGrassDB';
@@ -67,6 +115,58 @@ function safeSetLocalStorage(key, value) {
   }
 }
 
+const StateAdapter = {
+  loadRaw(key, fallback = null) {
+    try {
+      const value = localStorage.getItem(key);
+      return value === null ? fallback : value;
+    } catch (e) {
+      return fallback;
+    }
+  },
+
+  saveRaw(key, value) {
+    safeSetLocalStorage(key, value);
+  },
+
+  loadJSON(key, fallback = null) {
+    try {
+      const raw = StateAdapter.loadRaw(key, null);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  },
+
+  saveJSON(key, value) {
+    StateAdapter.saveRaw(key, JSON.stringify(value));
+  },
+
+  saveVersionedState(key, value, version) {
+    StateAdapter.saveJSON(key, { stateVersion: version, data: value });
+  },
+
+  loadVersionedState(key, fallback, currentVersion, migrateFn) {
+    const parsed = StateAdapter.loadJSON(key, null);
+    if (!parsed) return fallback;
+
+    // Backward compatibility: old payload without envelope.
+    if (!parsed || typeof parsed !== 'object' || !Object.prototype.hasOwnProperty.call(parsed, 'data')) {
+      return typeof migrateFn === 'function' ? migrateFn(parsed, 0, currentVersion) : parsed;
+    }
+
+    const sourceVersion = Number.isFinite(Number(parsed.stateVersion)) ? Number(parsed.stateVersion) : 0;
+    return typeof migrateFn === 'function'
+      ? migrateFn(parsed.data, sourceVersion, currentVersion)
+      : parsed.data;
+  },
+
+  migrateState(data, sourceVersion, targetVersion, migrateFn) {
+    if (typeof migrateFn !== 'function') return data;
+    return migrateFn(data, sourceVersion, targetVersion);
+  }
+};
+
 // ==========================================
 // 2. ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
 // ==========================================
@@ -115,23 +215,52 @@ const viewCardsBtn = document.getElementById('viewCardsBtn');
 const viewTableBtn = document.getElementById('viewTableBtn');
 const measureCardsContainer = document.getElementById('measureCardsContainer');
 const measureTableContainer = document.getElementById('measureTableContainer');
+const isCalcDomReady = hasRequiredDomRefs({
+  heightInput,
+  bustInput,
+  hipsInput,
+  searchInput,
+  kHeightVal,
+  kSizeVal,
+  fullnessGroupVal,
+  cardsContainer,
+  tableBody
+});
 
 function showToast(msg) {
+  if (!toast) {
+    console.info('[toast]', msg);
+    return;
+  }
   toast.textContent = msg;
   toast.classList.add('show');
   setTimeout(() => toast.classList.remove('show'), 2200);
 }
 
+function debounce(fn, waitMs = 120) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), waitMs);
+  };
+}
+
 function calculate(skipSave = false) {
-  const h = parseFloat(heightInput.value) || 163;
-  const og = parseFloat(bustInput.value) || 84;
-  const ob = parseFloat(hipsInput.value) || 94;
+  if (!isCalcDomReady) return;
+  const parsed = (typeof CalcUtils.parseCoreInputs === 'function')
+    ? CalcUtils.parseCoreInputs(heightInput.value, bustInput.value, hipsInput.value)
+    : { h: parseFloat(heightInput.value) || 163, og: parseFloat(bustInput.value) || 84, ob: parseFloat(hipsInput.value) || 94 };
+  const h = parsed.h;
+  const og = parsed.og;
+  const ob = parsed.ob;
 
   const kH = (h - 164) / 6;
   const kB = (og - 88) / 4;
   const fullnessExact = ((ob - og) - (-2)) / 4;
 
-  let fullnessGroupIndex = Math.round(fullnessExact);
+  let fullnessGroupIndex = (typeof CalcUtils.clampGroupIndex === 'function')
+    ? CalcUtils.clampGroupIndex(fullnessExact)
+    : Math.round(fullnessExact);
   if (fullnessGroupIndex < 0) fullnessGroupIndex = 0;
   if (fullnessGroupIndex > 5) fullnessGroupIndex = 5;
 
@@ -174,7 +303,7 @@ function renderCalculatorViews(kH, kB, og, groupIndex) {
     if (item.code.startsWith('С')) {
       const fullCode = 'О' + item.code.slice(1);
       const fullVal = (res * 2).toFixed(2);
-      fullGirthStr = `<div style="font-size:0.7rem; color:var(--accent); margin-top:2px;">Полный (${fullCode}): <strong>${fullVal} см</strong></div>`;
+      fullGirthStr = `<div class="calc-full-girth-hint">Полный (${fullCode}): <strong>${fullVal} см</strong></div>`;
     }
 
     const row = document.createElement('div');
@@ -205,62 +334,36 @@ function renderCalculatorViews(kH, kB, og, groupIndex) {
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td><strong style="color:var(--accent);">${item.code}</strong></td>
+      <td><strong class="calc-table-code">${item.code}</strong></td>
       <td>${displayName}</td>
-      <td style="text-align: right;">${baseVal.toFixed(1)}</td>
-      <td style="text-align: right;">${item.dH > 0 ? '+' : ''}${item.dH.toFixed(1)}</td>
-      <td style="text-align: right;">${deltaSizeLabel}</td>
-      <td style="text-align: right; font-weight: 700; color: #fff;">${resStr}</td>
+      <td class="calc-table-cell-right">${baseVal.toFixed(1)}</td>
+      <td class="calc-table-cell-right">${item.dH > 0 ? '+' : ''}${item.dH.toFixed(1)}</td>
+      <td class="calc-table-cell-right">${deltaSizeLabel}</td>
+      <td class="calc-table-cell-right calc-table-result">${resStr}</td>
     `;
     tableBody.appendChild(tr);
   });
 }
 
-viewCardsBtn.addEventListener('click', () => {
-  viewCardsBtn.classList.add('active');
-  viewTableBtn.classList.remove('active');
-  measureCardsContainer.style.display = 'flex';
-  measureTableContainer.style.display = 'none';
-});
-
-viewTableBtn.addEventListener('click', () => {
-  viewTableBtn.classList.add('active');
-  viewCardsBtn.classList.remove('active');
-  measureCardsContainer.style.display = 'none';
-  measureTableContainer.style.display = 'block';
-});
+// Calc runtime event bindings are extracted to calc.runtime.js.
 
 function saveCalcState() {
-  safeSetLocalStorage('grass_calc_h_v3_1', heightInput.value);
-  safeSetLocalStorage('grass_calc_og_v3_1', bustInput.value);
-  safeSetLocalStorage('grass_calc_ob_v3_1', hipsInput.value);
+  StateAdapter.saveRaw(STORAGE_KEYS.calcHeight, heightInput.value);
+  StateAdapter.saveRaw(STORAGE_KEYS.calcBust, bustInput.value);
+  StateAdapter.saveRaw(STORAGE_KEYS.calcHips, hipsInput.value);
   markDirtyAndPush('calc', false);
 }
 
 function loadCalcState() {
-  if (localStorage.getItem('grass_calc_h_v3_1')) heightInput.value = localStorage.getItem('grass_calc_h_v3_1');
-  if (localStorage.getItem('grass_calc_og_v3_1')) bustInput.value = localStorage.getItem('grass_calc_og_v3_1');
-  if (localStorage.getItem('grass_calc_ob_v3_1')) hipsInput.value = localStorage.getItem('grass_calc_ob_v3_1');
+  const h = StateAdapter.loadRaw(STORAGE_KEYS.calcHeight, null);
+  const og = StateAdapter.loadRaw(STORAGE_KEYS.calcBust, null);
+  const ob = StateAdapter.loadRaw(STORAGE_KEYS.calcHips, null);
+  if (h !== null) heightInput.value = h;
+  if (og !== null) bustInput.value = og;
+  if (ob !== null) hipsInput.value = ob;
 }
 
-[heightInput, bustInput, hipsInput].forEach(inp => {
-  inp.addEventListener('input', () => {
-    lastLocalWriteTime = Date.now();
-    calculate(false);
-  });
-});
-
-searchInput.addEventListener('input', () => calculate(true));
-
-document.getElementById('resetBtn').addEventListener('click', () => {
-  lastLocalWriteTime = Date.now();
-  heightInput.value = 163;
-  bustInput.value = 84;
-  hipsInput.value = 94;
-  searchInput.value = '';
-  calculate(false);
-  showToast('Сброшено на 163-84-94');
-});
+// Calc runtime event bindings are extracted to calc.runtime.js.
 
 function getCalculationTextString() {
   const snap = getCalculationSnapshot();
@@ -272,34 +375,7 @@ function getCalculationTextString() {
   return text;
 }
 
-document.getElementById('copyBtn').addEventListener('click', () => {
-  navigator.clipboard.writeText(getCalculationTextString()).then(() => {
-    showToast('Все 23 мерки скопированы!');
-  }).catch(() => {
-    showToast('Ошибка копирования');
-  });
-});
-
-const shareCalcBtn = document.getElementById('shareCalcBtn');
-if (shareCalcBtn) {
-  shareCalcBtn.addEventListener('click', async () => {
-    const textData = getCalculationTextString();
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: 'ALËNA GRASS — Расчет мерок',
-          text: textData
-        });
-        return;
-      } catch (err) {
-        if (err.name !== 'AbortError') console.warn('Share error:', err);
-      }
-    }
-    navigator.clipboard.writeText(textData).then(() => {
-      showToast('Скопировано в буфер');
-    });
-  });
-}
+// Calc runtime event bindings are extracted to calc.runtime.js.
 
 // ==========================================
 // 3.1 ПЕЧАТЬ И PDF (@media print)
@@ -323,8 +399,8 @@ function printCalculationSheet(customTitle, snapData) {
       <tr>
         <td><strong>${item.code}</strong></td>
         <td>${item.name}</td>
-        <td style="text-align:right; font-weight:700;">${item.val} см</td>
-        <td style="text-align:right; color:#0369a1;">${fullStr}</td>
+        <td class="print-cell-right print-cell-strong">${item.val} см</td>
+        <td class="print-cell-right print-cell-accent">${fullStr}</td>
       </tr>
     `;
   }).join('');
@@ -335,7 +411,7 @@ function printCalculationSheet(customTitle, snapData) {
         <h1>📐 ALËNA GRASS — ${title}</h1>
         <div class="print-sub">Индивидуальный расчет размерных признаков по методике Grasser</div>
       </div>
-      <div style="font-size:10pt; color:#475569;">Дата: ${dateStr}</div>
+      <div class="print-date-label">Дата: ${dateStr}</div>
     </div>
     <div class="print-params-grid">
       <div><strong>Рост (Р):</strong> ${snap.h} см</div>
@@ -346,10 +422,10 @@ function printCalculationSheet(customTitle, snapData) {
     <table class="print-table">
       <thead>
         <tr>
-          <th style="width:65px;">Код</th>
+          <th class="print-col-code">Код</th>
           <th>Наименование размерного признака</th>
-          <th style="width:110px; text-align:right;">Рассчитано</th>
-          <th style="width:140px; text-align:right;">Полный обхват (×2)</th>
+          <th class="print-col-result">Рассчитано</th>
+          <th class="print-col-full">Полный обхват (×2)</th>
         </tr>
       </thead>
       <tbody>${rowsHtml}</tbody>
@@ -358,9 +434,7 @@ function printCalculationSheet(customTitle, snapData) {
   triggerNativePrint(html);
 }
 
-document.getElementById('printCalcBtn').addEventListener('click', () => {
-  printCalculationSheet(null, getCalculationSnapshot());
-});
+// Calc runtime event bindings are extracted to calc.runtime.js.
 
 function printProjectPDF(pIdx) {
   const proj = projectsState[pIdx];
@@ -370,7 +444,7 @@ function printProjectPDF(pIdx) {
 
   const attemptsHtml = (proj.attempts || []).map((att, aIdx) => {
     const stLabel = attStatusMap[att.status || 'work'] || '🟡 В работе';
-    const imgsHtml = (att.photos || []).map(src => `<img src="${src}">`).join('');
+    const imgsHtml = (att.photos || []).map((src, photoIdx) => `<img src="${getPhotoFullSrc(src)}" alt="Фото попытки ${aIdx + 1}, изображение ${photoIdx + 1}">`).join('');
     return `
       <div class="print-attempt-block">
         <div class="print-attempt-header">
@@ -389,7 +463,7 @@ function printProjectPDF(pIdx) {
         <h1>${proj.emoji || '👗'} Проект: ${escapeHtml(proj.name)}</h1>
         <div class="print-sub">Паспорт моделирования и история примерок • ALËNA GRASS</div>
       </div>
-      <div style="font-size:11pt; font-weight:700;">${statusMap[proj.status || 'active']}</div>
+      <div class="print-project-status">${statusMap[proj.status || 'active']}</div>
     </div>
     ${attemptsHtml || '<p>Нет добавленных попыток моделирования.</p>'}
   `;
@@ -399,7 +473,7 @@ function printProjectPDF(pIdx) {
 // ==========================================
 // 3.2 СОХРАНЕННЫЕ РАСЧЕТЫ
 // ==========================================
-const SAVED_CALCS_STORAGE_KEY = 'alena_grass_saved_calcs_v1';
+const SAVED_CALCS_STORAGE_KEY = STORAGE_KEYS.savedCalcs;
 let savedCalcsState = [];
 
 const savedCalcsList = document.getElementById('savedCalcsList');
@@ -413,15 +487,13 @@ const calcNameInput = document.getElementById('calcNameInput');
 const savePreviewParams = document.getElementById('savePreviewParams');
 
 function loadSavedCalcsState() {
-  try {
-    const data = localStorage.getItem(SAVED_CALCS_STORAGE_KEY);
-    if (data) savedCalcsState = JSON.parse(data);
-  } catch (e) { console.error(e); }
+  const data = StateAdapter.loadJSON(SAVED_CALCS_STORAGE_KEY, null);
+  if (Array.isArray(data)) savedCalcsState = data;
 }
 
 function saveSavedCalcsState() {
   lastLocalWriteTime = Date.now();
-  safeSetLocalStorage(SAVED_CALCS_STORAGE_KEY, JSON.stringify(savedCalcsState));
+  StateAdapter.saveJSON(SAVED_CALCS_STORAGE_KEY, savedCalcsState);
   markDirtyAndPush('savedCalcsState', true);
 }
 
@@ -453,7 +525,7 @@ function renderSavedCalcs() {
 
   if (savedCalcsState.length === 0) {
     savedCalcsList.innerHTML = `
-      <div style="text-align:center; padding:16px 10px; color:var(--text-muted); font-size:0.8rem; background:var(--row-alt); border-radius:8px; border:1px dashed var(--card-border);">
+      <div class="saved-empty-state">
         У вас пока нет сохраненных расчетов.
       </div>
     `;
@@ -463,105 +535,311 @@ function renderSavedCalcs() {
   savedCalcsState.forEach((item, index) => {
     const dateStr = item.createdAt ? new Date(item.createdAt).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     const card = document.createElement('div');
-    card.style.cssText = 'background:var(--row-alt); border:1px solid rgba(255,255,255,0.05); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:8px;';
+    card.className = 'saved-calc-card';
 
     card.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+      <div class="saved-calc-head">
         <div>
-          <div style="font-weight:700; font-size:0.92rem; color:#fff; word-break:break-word;">${escapeHtml(item.name)}</div>
-          <div style="font-size:0.7rem; color:var(--text-muted); margin-top:2px;">🕒 ${dateStr}</div>
+          <div class="saved-calc-name">${escapeHtml(item.name)}</div>
+          <div class="saved-calc-date">🕒 ${dateStr}</div>
         </div>
-        <div style="font-size:0.75rem; background:rgba(56,189,248,0.12); color:var(--accent); padding:2px 8px; border-radius:6px; font-weight:700; white-space:nowrap;">
+        <div class="saved-calc-group-badge">
           ${item.fullnessGroup}-я гр.
         </div>
       </div>
-      <div style="display:flex; gap:6px; flex-wrap:wrap; font-size:0.75rem; color:#cbd5e1;">
-        <span style="background:rgba(0,0,0,0.3); padding:3px 8px; border-radius:5px;">Рост: <strong>${item.h}</strong> см</span>
-        <span style="background:rgba(0,0,0,0.3); padding:3px 8px; border-radius:5px;">ОГ: <strong>${item.og}</strong> см</span>
-        <span style="background:rgba(0,0,0,0.3); padding:3px 8px; border-radius:5px;">ОБ: <strong>${item.ob}</strong> см</span>
+      <div class="saved-calc-params-row">
+        <span class="saved-calc-param-chip">Рост: <strong>${item.h}</strong> см</span>
+        <span class="saved-calc-param-chip">ОГ: <strong>${item.og}</strong> см</span>
+        <span class="saved-calc-param-chip">ОБ: <strong>${item.ob}</strong> см</span>
       </div>
-      <div style="display:flex; gap:6px; margin-top:4px; justify-content:flex-end; flex-wrap:wrap;">
-        <button type="button" class="btn btn-primary" data-saved-action="load" data-index="${index}" style="padding:5px 10px; font-size:0.74rem; flex:0 0 auto;">⚡ Загрузить</button>
-        <button type="button" class="btn" data-saved-action="print" data-index="${index}" style="padding:5px 10px; font-size:0.74rem; flex:0 0 auto;" title="Печать / PDF">🖨 PDF</button>
-        <button type="button" class="btn" data-saved-action="copy" data-index="${index}" style="padding:5px 10px; font-size:0.74rem; flex:0 0 auto;">📋 Копия</button>
-        <button type="button" class="btn" data-saved-action="delete" data-index="${index}" style="padding:5px 8px; font-size:0.74rem; color:#f87171; flex:0 0 auto;" title="Удалить">🗑</button>
+      <div class="saved-calc-actions-row">
+        <button type="button" class="btn btn-primary saved-calc-action-btn" data-saved-action="load" data-index="${index}">⚡ Загрузить</button>
+        <button type="button" class="btn saved-calc-action-btn" data-saved-action="print" data-index="${index}" title="Печать / PDF">🖨 PDF</button>
+        <button type="button" class="btn saved-calc-action-btn" data-saved-action="copy" data-index="${index}">📋 Копия</button>
+        <button type="button" class="btn saved-calc-action-btn saved-calc-action-delete" data-saved-action="delete" data-index="${index}" title="Удалить">🗑</button>
       </div>
     `;
     savedCalcsList.appendChild(card);
   });
 }
 
-savedCalcsList.addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-saved-action]');
-  if (!btn) return;
-  const action = btn.dataset.savedAction;
-  const idx = parseInt(btn.dataset.index, 10);
-  const item = savedCalcsState[idx];
-  if (!item) return;
-
-  if (action === 'load') {
-    lastLocalWriteTime = Date.now();
-    heightInput.value = item.h;
-    bustInput.value = item.og;
-    hipsInput.value = item.ob;
-    calculate(false);
-    showToast(`Расчет «${item.name}» загружен!`);
-    heightInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  } else if (action === 'print') {
-    printCalculationSheet(item.name, item);
-  } else if (action === 'copy') {
-    let text = `ALËNA GRASS РАСЧЕТ: ${item.name}\nПараметры: Рост ${item.h} см, ОГ ${item.og} см, ОБ ${item.ob} см (${item.fullnessGroup}-я гр.)\n\n`;
-    if (item.results) item.results.forEach(r => { text += `${r.code} (${r.name}): ${r.val} см\n`; });
-    navigator.clipboard.writeText(text).then(() => showToast(`Мерки «${item.name}» скопированы!`));
-  } else if (action === 'delete') {
-    if (confirm(`Удалить сохраненный расчет «${item.name}»?`)) {
-      savedCalcsState.splice(idx, 1);
-      saveSavedCalcsState();
-      renderSavedCalcs();
-      showToast('Расчет удален');
-    }
-  }
-});
-
-openSaveModalBtn.addEventListener('click', () => {
-  savePreviewParams.textContent = `${heightInput.value || 163}-${bustInput.value || 84}-${hipsInput.value || 94}`;
-  calcNameInput.value = '';
-  saveCalcModal.style.display = 'flex';
-  setTimeout(() => calcNameInput.focus(), 50);
-});
-
-closeSaveModalBtn.addEventListener('click', () => { saveCalcModal.style.display = 'none'; });
-cancelSaveCalcBtn.addEventListener('click', () => { saveCalcModal.style.display = 'none'; });
-saveCalcModal.addEventListener('click', (e) => { if (e.target === saveCalcModal) saveCalcModal.style.display = 'none'; });
-
-confirmSaveCalcBtn.addEventListener('click', () => {
-  const name = calcNameInput.value.trim() || `Расчет от ${new Date().toLocaleDateString('ru-RU')}`;
-  const snap = getCalculationSnapshot();
-  savedCalcsState.unshift({ id: 'calc_' + Date.now(), name, createdAt: new Date().toISOString(), ...snap });
-  saveSavedCalcsState();
-  renderSavedCalcs();
-  saveCalcModal.style.display = 'none';
-  showToast(`Расчет «${name}» сохранен!`);
-});
+// Saved calc modal/list runtime bindings are extracted to calc.runtime.js.
 
 // ==========================================
 // 3.3 МОДЕЛИРОВАНИЕ + ЗАГРУЗКА И СЖАТИЕ ФОТО
 // ==========================================
-const PROJECTS_STORAGE_KEY = 'alena_grass_projects_folders_v1';
+const PROJECTS_STORAGE_KEY = STORAGE_KEYS.projects;
+const PHOTO_PREVIEW_CHUNK = 12;
+const MAX_PARALLEL_IMAGE_PROCESSING = 1;
+const LEGACY_THUMB_UPGRADE_YIELD_MS = 0;
 let projectsState = [];
 let textSaveDebounce = null;
 const projectsListContainer = document.getElementById('projectsList');
+const projectsStatusFilter = document.getElementById('projectsStatusFilter');
+const projectTemplateSelect = document.getElementById('projectTemplateSelect');
+const deletedProjectBar = document.getElementById('deletedProjectBar');
+const deletedProjectLabel = document.getElementById('deletedProjectLabel');
+const restoreDeletedProjectBtn = document.getElementById('restoreDeletedProjectBtn');
+const attemptCompareModal = document.getElementById('attemptCompareModal');
+const closeAttemptCompareBtn = document.getElementById('closeAttemptCompareBtn');
+const attemptCompareSelectA = document.getElementById('attemptCompareSelectA');
+const attemptCompareSelectB = document.getElementById('attemptCompareSelectB');
+const attemptCompareBody = document.getElementById('attemptCompareBody');
+
+let lastSoftDeletedProject = null;
+const activePhotoUploads = new Set();
+const activeLegacyThumbUpgrades = new Set();
+let legacyThumbUpgradeQueue = Promise.resolve();
+let activeCompareProjectIdx = null;
+
+const PROJECT_TEMPLATE_PRESETS = {
+  default: {
+    name: 'Новый проект',
+    emoji: '👗',
+    attempts: [{ text: '', status: 'work', photos: [] }]
+  },
+  skirt_basic: {
+    name: 'Юбка базовая',
+    emoji: '👗',
+    attempts: [
+      { text: 'Чекпоинт 1: базовая конструкция, баланс по талии и бедрам.', status: 'work', photos: [] },
+      { text: 'Чекпоинт 2: примерка, корректировки по боковому/заднему шву.', status: 'work', photos: [] }
+    ]
+  },
+  pants_classic: {
+    name: 'Брюки классика',
+    emoji: '👖',
+    attempts: [
+      { text: 'Чекпоинт 1: базовая посадка, контроль шага и баланса.', status: 'work', photos: [] },
+      { text: 'Чекпоинт 2: колено/низ, уточнение стрелки и бокового шва.', status: 'work', photos: [] }
+    ]
+  },
+  dress_fitted: {
+    name: 'Платье по фигуре',
+    emoji: '👚',
+    attempts: [
+      { text: 'Чекпоинт 1: верх изделия, вытачки и линия груди.', status: 'work', photos: [] },
+      { text: 'Чекпоинт 2: талия/бедра, посадка и баланс по спинке.', status: 'work', photos: [] }
+    ]
+  }
+};
+
+const PRE_CUT_CHECK_ITEMS = [
+  'Проверен баланс изделия',
+  'Проверена посадка по талии/бедрам',
+  'Зафиксированы критичные корректировки'
+];
+const PROJECT_TIMELINE_LIMIT = 80;
+const PROJECT_SOLUTIONS_LIMIT = 60;
+
+function createDefaultPreCutChecklist() {
+  return PRE_CUT_CHECK_ITEMS.map(() => false);
+}
+
+function ensureAttemptChecklist(attempt) {
+  if (!attempt || typeof attempt !== 'object') return;
+  if (!Array.isArray(attempt.preCutChecklist)) {
+    attempt.preCutChecklist = createDefaultPreCutChecklist();
+    return;
+  }
+  if (attempt.preCutChecklist.length !== PRE_CUT_CHECK_ITEMS.length) {
+    const normalized = createDefaultPreCutChecklist();
+    attempt.preCutChecklist.forEach((v, idx) => {
+      if (idx < normalized.length) normalized[idx] = !!v;
+    });
+    attempt.preCutChecklist = normalized;
+  }
+}
+
+function getAttemptChecklistProgress(attempt) {
+  ensureAttemptChecklist(attempt);
+  const checks = attempt.preCutChecklist || [];
+  const done = checks.filter(Boolean).length;
+  return { done, total: PRE_CUT_CHECK_ITEMS.length };
+}
+
+function isAttemptReadyForCut(attempt) {
+  ensureAttemptChecklist(attempt);
+  return (attempt.preCutChecklist || []).every(Boolean);
+}
+
+function isProjectReadyForDone(project) {
+  const attempts = (project && Array.isArray(project.attempts)) ? project.attempts : [];
+  if (attempts.length === 0) return false;
+  return attempts.every(isAttemptReadyForCut);
+}
+
+function formatTimelineTs(ts) {
+  if (typeof ProjectsUtils.formatTimelineTs === 'function') {
+    return ProjectsUtils.formatTimelineTs(ts);
+  }
+  if (!Number.isFinite(Number(ts))) return '—';
+  return new Date(Number(ts)).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function ensureProjectEnhancements(project) {
+  if (!project || typeof project !== 'object') return;
+  if (!Array.isArray(project.attempts)) project.attempts = [];
+  project.attempts.forEach((attempt) => ensureAttemptChecklist(attempt));
+
+  if (!Array.isArray(project.timeline)) project.timeline = [];
+  project.timeline = project.timeline
+    .filter((entry) => entry && typeof entry === 'object' && typeof entry.text === 'string')
+    .map((entry) => ({
+      at: Number.isFinite(Number(entry.at)) ? Number(entry.at) : Date.now(),
+      text: entry.text,
+      type: typeof entry.type === 'string' ? entry.type : 'info'
+    }))
+    .slice(0, PROJECT_TIMELINE_LIMIT);
+
+  if (!Array.isArray(project.solutions)) project.solutions = [];
+  project.solutions = project.solutions
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => ({
+      defect: String(item.defect || '').trim(),
+      correction: String(item.correction || '').trim(),
+      result: String(item.result || '').trim(),
+      at: Number.isFinite(Number(item.at)) ? Number(item.at) : Date.now()
+    }))
+    .filter((item) => item.defect || item.correction || item.result)
+    .slice(0, PROJECT_SOLUTIONS_LIMIT);
+}
+
+function pushProjectTimelineEvent(project, text, type = 'info') {
+  if (!project || !text) return;
+  ensureProjectEnhancements(project);
+  const prev = project.timeline[0];
+  if (prev && prev.text === text && Date.now() - prev.at < 8000) return;
+  project.timeline.unshift({ at: Date.now(), text, type });
+  if (project.timeline.length > PROJECT_TIMELINE_LIMIT) {
+    project.timeline.length = PROJECT_TIMELINE_LIMIT;
+  }
+}
+
+function createProjectFromTemplate(templateKey) {
+  const tpl = PROJECT_TEMPLATE_PRESETS[templateKey] || PROJECT_TEMPLATE_PRESETS.default;
+  const attempts = (tpl.attempts || [{ text: '', status: 'work', photos: [] }]).map((att) => ({
+    text: att.text || '',
+    status: att.status || 'work',
+    photos: Array.isArray(att.photos) ? [...att.photos] : [],
+    preCutChecklist: createDefaultPreCutChecklist()
+  }));
+
+  return {
+    name: tpl.name || 'Новый проект',
+    emoji: tpl.emoji || '👗',
+    status: 'active',
+    isOpen: true,
+    attempts,
+    timeline: [{ at: Date.now(), text: `Проект создан по шаблону «${tpl.name || 'Пустой'}».`, type: 'create' }],
+    solutions: []
+  };
+}
+
+function getAttemptStatusLabel(status) {
+  if (status === 'approved') return '🟢 В раскрой (Удачно)';
+  if (status === 'defect') return '🔴 Дефект посадки';
+  return '🟡 Макет / В работе';
+}
+
+function renderAttemptCompareCard(attempt, attemptLabel, attemptIdx, attemptSlot) {
+  if (!attempt) {
+    return `
+      <div class="attempt-compare-card attempt-compare-card-empty">
+        <div class="attempt-compare-title">${attemptLabel}</div>
+        <div class="attempt-compare-empty">Попытка не выбрана</div>
+      </div>
+    `;
+  }
+
+  ensureAttemptChecklist(attempt);
+  const checks = getAttemptChecklistProgress(attempt);
+  const notes = (attempt.text || '').trim() || 'Заметки отсутствуют';
+  const firstPhoto = (attempt.photos && attempt.photos.length > 0) ? getPhotoThumbSrc(attempt.photos[0]) : '';
+
+  return `
+    <div class="attempt-compare-card">
+      <div class="attempt-compare-title">${attemptLabel}</div>
+      <div class="attempt-compare-meta">Статус: ${getAttemptStatusLabel(attempt.status || 'work')}</div>
+      <div class="attempt-compare-meta">Чек перед раскроем: ${checks.done}/${checks.total}</div>
+      <div class="attempt-compare-notes">${escapeHtml(notes)}</div>
+      ${firstPhoto ? `<img src="${firstPhoto}" alt="${attemptLabel} превью" class="attempt-compare-photo">` : '<div class="attempt-compare-empty">Фото отсутствуют</div>'}
+      ${firstPhoto ? `<button type="button" class="btn attempt-compare-open-btn" data-compare-action="open-photo" data-attempt-idx="${attemptIdx}" data-attempt-slot="${attemptSlot}">Открыть фото ${attemptSlot}</button>` : ''}
+    </div>
+  `;
+}
+
+function renderAttemptCompareView() {
+  if (activeCompareProjectIdx === null) return;
+  const project = projectsState[activeCompareProjectIdx];
+  if (!project || !Array.isArray(project.attempts) || project.attempts.length < 2) return;
+
+  const idxA = parseInt(attemptCompareSelectA.value, 10);
+  const idxB = parseInt(attemptCompareSelectB.value, 10);
+  const attemptA = project.attempts[idxA];
+  const attemptB = project.attempts[idxB];
+
+  const checksA = getAttemptChecklistProgress(attemptA || {});
+  const checksB = getAttemptChecklistProgress(attemptB || {});
+  const statusA = attemptA ? (attemptA.status || 'work') : 'work';
+  const statusB = attemptB ? (attemptB.status || 'work') : 'work';
+  const notesA = attemptA && attemptA.text ? attemptA.text.trim() : '';
+  const notesB = attemptB && attemptB.text ? attemptB.text.trim() : '';
+  const photosA = attemptA && Array.isArray(attemptA.photos) ? attemptA.photos.length : 0;
+  const photosB = attemptB && Array.isArray(attemptB.photos) ? attemptB.photos.length : 0;
+
+  const diffRows = [
+    statusA !== statusB ? `Статус: ${getAttemptStatusLabel(statusA)} vs ${getAttemptStatusLabel(statusB)}` : null,
+    checksA.done !== checksB.done ? `Чеклист: ${checksA.done}/${checksA.total} vs ${checksB.done}/${checksB.total}` : null,
+    notesA !== notesB ? `Заметки: отличаются (${notesA.length} vs ${notesB.length} симв.)` : null,
+    photosA !== photosB ? `Фото: ${photosA} vs ${photosB}` : null
+  ].filter(Boolean);
+
+  const diffSummaryHtml = diffRows.length > 0
+    ? `<div class="attempt-compare-summary"><strong class="attempt-compare-summary-title">Ключевые различия:</strong><br>${diffRows.map((row) => `• ${escapeHtml(row)}`).join('<br>')}</div>`
+    : `<div class="attempt-compare-summary attempt-compare-summary-empty">Ключевые различия не обнаружены (статус, чеклист, заметки, фото совпадают).</div>`;
+
+  attemptCompareBody.innerHTML = `
+    ${diffSummaryHtml}
+    ${renderAttemptCompareCard(attemptA, `Попытка A #${idxA + 1}`, idxA, 'A')}
+    ${renderAttemptCompareCard(attemptB, `Попытка B #${idxB + 1}`, idxB, 'B')}
+  `;
+}
+
+function openAttemptCompareModal(pIdx) {
+  const project = projectsState[pIdx];
+  if (!project || !Array.isArray(project.attempts) || project.attempts.length < 2) {
+    showToast('Для сравнения нужно минимум 2 попытки');
+    return;
+  }
+
+  activeCompareProjectIdx = pIdx;
+  const optionsHtml = project.attempts.map((_, idx) => `<option value="${idx}">Попытка #${idx + 1}</option>`).join('');
+  attemptCompareSelectA.innerHTML = optionsHtml;
+  attemptCompareSelectB.innerHTML = optionsHtml;
+  attemptCompareSelectA.value = '0';
+  attemptCompareSelectB.value = String(Math.min(1, project.attempts.length - 1));
+  renderAttemptCompareView();
+  attemptCompareModal.style.display = 'flex';
+}
+
+function closeAttemptCompareModal() {
+  attemptCompareModal.style.display = 'none';
+  activeCompareProjectIdx = null;
+}
 
 async function loadProjectsState() {
   try {
     const idbData = await idbGet(PROJECTS_STORAGE_KEY);
     if (idbData && Array.isArray(idbData)) {
       projectsState = idbData;
+      projectsState.forEach(ensureProjectEnhancements);
       return;
     }
-    const saved = localStorage.getItem(PROJECTS_STORAGE_KEY);
-    if (saved) {
-      projectsState = JSON.parse(saved);
+    const saved = StateAdapter.loadJSON(PROJECTS_STORAGE_KEY, null);
+    if (saved && Array.isArray(saved)) {
+      projectsState = saved;
+      projectsState.forEach(ensureProjectEnhancements);
       idbSet(PROJECTS_STORAGE_KEY, projectsState);
     }
   } catch (e) { console.error(e); }
@@ -570,7 +848,7 @@ async function loadProjectsState() {
 function saveProjectsState(immediatePush = false) {
   lastLocalWriteTime = Date.now();
   idbSet(PROJECTS_STORAGE_KEY, projectsState);
-  safeSetLocalStorage(PROJECTS_STORAGE_KEY, JSON.stringify(projectsState));
+  StateAdapter.saveJSON(PROJECTS_STORAGE_KEY, projectsState);
   markDirtyAndPush('projectsState', immediatePush);
 }
 
@@ -578,6 +856,121 @@ function saveProjectsStateDebounced() {
   lastLocalWriteTime = Date.now();
   clearTimeout(textSaveDebounce);
   textSaveDebounce = setTimeout(() => saveProjectsState(false), 600);
+}
+
+function isPhotoObject(entry) {
+  return !!entry && typeof entry === 'object' && !Array.isArray(entry);
+}
+
+function getPhotoFullSrc(entry) {
+  if (typeof entry === 'string') return entry;
+  if (isPhotoObject(entry) && typeof entry.full === 'string') return entry.full;
+  if (isPhotoObject(entry) && typeof entry.src === 'string') return entry.src;
+  return '';
+}
+
+function getPhotoThumbSrc(entry) {
+  if (isPhotoObject(entry) && typeof entry.thumb === 'string' && entry.thumb.length > 10) return entry.thumb;
+  return getPhotoFullSrc(entry);
+}
+
+async function createThumbnailDataUrlFromDataUrl(dataUrl, maxDim = 220) {
+  return new Promise((resolve) => {
+    if (!dataUrl) {
+      resolve('');
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        let w = img.naturalWidth || img.width || maxDim;
+        let h = img.naturalHeight || img.height || maxDim;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+          else { w = Math.round(w * maxDim / h); h = maxDim; }
+        }
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        let thumb = canvas.toDataURL('image/webp', 0.66);
+        if (!thumb || !thumb.startsWith('data:image/webp')) {
+          thumb = canvas.toDataURL('image/jpeg', 0.64);
+        }
+        resolve(thumb || dataUrl);
+      } catch (e) {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+async function createPhotoEntryFromFullDataUrl(fullDataUrl) {
+  const full = fullDataUrl || '';
+  const thumb = await createThumbnailDataUrlFromDataUrl(full);
+  return { full, thumb };
+}
+
+function shouldUpgradeLegacyThumb(entry) {
+  if (typeof entry === 'string') return true;
+  if (!isPhotoObject(entry)) return false;
+  const hasThumb = typeof entry.thumb === 'string' && entry.thumb.length > 10;
+  const hasFull = typeof entry.full === 'string' && entry.full.length > 10;
+  const hasSrc = typeof entry.src === 'string' && entry.src.length > 10;
+  return !hasThumb && (hasFull || hasSrc);
+}
+
+function enqueueLegacyThumbUpgrade(task) {
+  legacyThumbUpgradeQueue = legacyThumbUpgradeQueue
+    .then(() => task())
+    .catch((err) => console.error('Legacy thumb auto-upgrade failed', err));
+  return legacyThumbUpgradeQueue;
+}
+
+function scheduleLegacyPhotoThumbUpgrade(pIdx, aIdx) {
+  const upgradeKey = `${pIdx}_${aIdx}`;
+  if (activeLegacyThumbUpgrades.has(upgradeKey)) return;
+
+  const project = projectsState[pIdx];
+  const attempt = project && Array.isArray(project.attempts) ? project.attempts[aIdx] : null;
+  const photos = attempt && Array.isArray(attempt.photos) ? attempt.photos : null;
+  if (!photos || !photos.some(shouldUpgradeLegacyThumb)) return;
+
+  activeLegacyThumbUpgrades.add(upgradeKey);
+
+  enqueueLegacyThumbUpgrade(async () => {
+    let hasChanges = false;
+    try {
+      const currentProject = projectsState[pIdx];
+      const currentAttempt = currentProject && Array.isArray(currentProject.attempts) ? currentProject.attempts[aIdx] : null;
+      if (!currentAttempt || !Array.isArray(currentAttempt.photos)) return;
+
+      for (let idx = 0; idx < currentAttempt.photos.length; idx++) {
+        const entry = currentAttempt.photos[idx];
+        if (!shouldUpgradeLegacyThumb(entry)) continue;
+
+        const fullSrc = getPhotoFullSrc(entry);
+        if (!fullSrc) continue;
+
+        const upgradedEntry = await createPhotoEntryFromFullDataUrl(fullSrc);
+        if (!upgradedEntry || !upgradedEntry.full) continue;
+
+        currentAttempt.photos[idx] = upgradedEntry;
+        hasChanges = true;
+        await new Promise((resolve) => setTimeout(resolve, LEGACY_THUMB_UPGRADE_YIELD_MS));
+      }
+
+      if (hasChanges) {
+        saveProjectsStateDebounced();
+        scheduleSingleProjectDOMUpdate(pIdx);
+      }
+    } finally {
+      activeLegacyThumbUpgrades.delete(upgradeKey);
+    }
+  });
 }
 
 function compressImageFile(file) {
@@ -604,12 +997,13 @@ function compressImageFile(file) {
           if (!compressed || !compressed.startsWith('data:image/webp')) {
             compressed = canvas.toDataURL('image/jpeg', 0.72);
           }
-          resolve(compressed && compressed.length > 100 ? compressed : dataUrl);
+          const fullSrc = compressed && compressed.length > 100 ? compressed : dataUrl;
+          createPhotoEntryFromFullDataUrl(fullSrc).then(resolve).catch(() => resolve({ full: fullSrc, thumb: fullSrc }));
         } catch (err) {
-          resolve(dataUrl);
+          createPhotoEntryFromFullDataUrl(dataUrl).then(resolve).catch(() => resolve({ full: dataUrl, thumb: dataUrl }));
         }
       };
-      img.onerror = () => resolve(dataUrl);
+      img.onerror = () => createPhotoEntryFromFullDataUrl(dataUrl).then(resolve).catch(() => resolve({ full: dataUrl, thumb: dataUrl }));
       img.src = dataUrl;
     };
     reader.onerror = () => resolve(null);
@@ -623,27 +1017,46 @@ async function handlePhotoFilesUpload(filesList, pIdx, aIdx, inputElement) {
   const files = Array.from(filesList || []);
   if (files.length === 0) return;
 
+  const uploadKey = `${pIdx}_${aIdx}`;
+  if (activePhotoUploads.has(uploadKey)) {
+    showToast('Загрузка уже выполняется...');
+    return;
+  }
+
+  activePhotoUploads.add(uploadKey);
+
+  setPhotoUploadProgress(pIdx, aIdx, 0, files.length, true);
   showToast('Обработка фото...');
   if (!projectsState[pIdx].attempts[aIdx].photos) {
     projectsState[pIdx].attempts[aIdx].photos = [];
   }
 
   let addedCount = 0;
-  for (const file of files) {
-    const resultDataUrl = await compressImageFile(file);
-    if (resultDataUrl) {
-      projectsState[pIdx].attempts[aIdx].photos.push(resultDataUrl);
-      addedCount++;
-    }
-  }
 
-  if (inputElement) inputElement.value = '';
-  if (addedCount > 0) {
-    updateSingleProjectDOM(pIdx);
-    saveProjectsState(true);
-    showToast(`Добавлено фото: ${addedCount} шт.`);
-  } else {
-    showToast('Не удалось прочитать файл');
+  try {
+    // Sequential processing is intentional: it limits memory spikes on mobile devices.
+    for (let idx = 0; idx < files.length; idx += MAX_PARALLEL_IMAGE_PROCESSING) {
+      const file = files[idx];
+      const resultPhotoEntry = await compressImageFile(file);
+      if (resultPhotoEntry && getPhotoFullSrc(resultPhotoEntry)) {
+        projectsState[pIdx].attempts[aIdx].photos.push(resultPhotoEntry);
+        addedCount++;
+      }
+      setPhotoUploadProgress(pIdx, aIdx, idx + 1, files.length, true);
+    }
+
+    if (inputElement) inputElement.value = '';
+    if (addedCount > 0) {
+      pushProjectTimelineEvent(projectsState[pIdx], `Добавлено фото: ${addedCount} шт. (попытка №${aIdx + 1}).`, 'photo');
+      scheduleSingleProjectDOMUpdate(pIdx);
+      saveProjectsState(true);
+      showToast(`Добавлено фото: ${addedCount} шт.`);
+    } else {
+      showToast('Не удалось прочитать файл');
+    }
+  } finally {
+    activePhotoUploads.delete(uploadKey);
+    setPhotoUploadProgress(pIdx, aIdx, 0, files.length, false);
   }
 }
 
@@ -657,6 +1070,7 @@ window.markFilePickerOpen = function() {
 };
 
 function buildProjectCardElement(proj, pIdx) {
+  ensureProjectEnhancements(proj);
   const projStatus = proj.status || 'active';
   const card = document.createElement('div');
   card.className = `project-folder-card status-${projStatus}`;
@@ -664,51 +1078,93 @@ function buildProjectCardElement(proj, pIdx) {
 
   let attemptsHtml = '';
   (proj.attempts || []).forEach((att, aIdx) => {
+    ensureAttemptChecklist(att);
     const attStatus = att.status || 'work';
     const stBadgeClass = attStatus === 'approved' ? 'st-approved' : (attStatus === 'defect' ? 'st-defect' : 'st-work');
 
-    const photosHtml = (att.photos || []).map((img, imgIdx) => `
+    const photos = att.photos || [];
+    if (photos.length > 0) {
+      scheduleLegacyPhotoThumbUpgrade(pIdx, aIdx);
+    }
+    const initialPhotosCount = Math.min(photos.length, PHOTO_PREVIEW_CHUNK);
+    const photosHtml = photos.slice(0, initialPhotosCount).map((img, imgIdx) => `
       <div class="photo-thumb-wrapper">
-        <img src="${img}" class="photo-thumb" loading="lazy" decoding="async" data-proj-action="open-photo" data-pidx="${pIdx}" data-aidx="${aIdx}" data-imgidx="${imgIdx}" title="Нажмите для открытия и рисования">
+        <img src="${getPhotoThumbSrc(img)}" class="photo-thumb" loading="lazy" decoding="async" alt="Фото попытки ${aIdx + 1}, миниатюра ${imgIdx + 1}" data-proj-action="open-photo" data-pidx="${pIdx}" data-aidx="${aIdx}" data-imgidx="${imgIdx}" title="Нажмите для открытия и рисования">
         <button type="button" class="photo-delete-btn" data-proj-action="delete-photo" data-pidx="${pIdx}" data-aidx="${aIdx}" data-imgidx="${imgIdx}" title="Удалить фото">✕</button>
       </div>
     `).join('');
 
+    const hasMorePhotos = photos.length > initialPhotosCount;
+    const morePhotosButtonHtml = hasMorePhotos
+      ? `<button type="button" class="btn proj-btn proj-btn-small" data-proj-action="show-more-photos" data-pidx="${pIdx}" data-aidx="${aIdx}" data-next-offset="${initialPhotosCount}">Показать еще (${photos.length - initialPhotosCount})</button>`
+      : '';
+
     const fileInputId = `fileInput_p${pIdx}_a${aIdx}`;
+    const checklistProgress = getAttemptChecklistProgress(att);
+    const checklistHtml = PRE_CUT_CHECK_ITEMS.map((item, checkIdx) => `
+      <label class="checkbox-row project-check-row">
+        <input type="checkbox" data-proj-check="precut" data-pidx="${pIdx}" data-aidx="${aIdx}" data-checkidx="${checkIdx}" ${att.preCutChecklist[checkIdx] ? 'checked' : ''}>
+        <span class="checkbox-row-text">${escapeHtml(item)}</span>
+      </label>
+    `).join('');
 
     attemptsHtml += `
       <div class="attempt-card att-status-${attStatus}" id="attemptCard_${pIdx}_${aIdx}">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
-          <span style="font-size:0.78rem; color:var(--accent); font-weight:700;">Попытка №${aIdx + 1}</span>
-          <div style="display:flex; align-items:center; gap:8px;">
+        <div class="attempt-head-row">
+          <span class="attempt-title">Попытка №${aIdx + 1}</span>
+          <div class="attempt-head-actions">
             <select class="status-select-badge ${stBadgeClass}" data-proj-change="att-status" data-pidx="${pIdx}" data-aidx="${aIdx}">
               <option value="work" ${attStatus === 'work' ? 'selected' : ''}>🟡 Макет / В работе</option>
               <option value="defect" ${attStatus === 'defect' ? 'selected' : ''}>🔴 Дефект посадки</option>
               <option value="approved" ${attStatus === 'approved' ? 'selected' : ''}>🟢 В раскрой (Удачно)</option>
             </select>
-            <span style="cursor:pointer; color:#f87171; font-size:0.75rem; font-weight:700;" data-proj-action="delete-attempt" data-pidx="${pIdx}" data-aidx="${aIdx}" title="Удалить попытку">✕</span>
+            <span class="attempt-delete-action" data-proj-action="delete-attempt" data-pidx="${pIdx}" data-aidx="${aIdx}" title="Удалить попытку">✕</span>
           </div>
         </div>
         <textarea class="modeling-textarea" placeholder="Описание моделирования, корректировки лекал, заметки..." data-proj-input="att-text" data-pidx="${pIdx}" data-aidx="${aIdx}">${escapeHtml(att.text || '')}</textarea>
+        <div class="project-checklist-box">
+          <div class="project-checklist-title">Перед раскроем: ${checklistProgress.done}/${checklistProgress.total}</div>
+          <div class="project-checklist-list">${checklistHtml}</div>
+        </div>
         <div class="photo-upload-container">
-          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
-            <span style="font-size:0.72rem; color:var(--text-muted);">📷 Фотографии (${(att.photos || []).length}):</span>
-            <input type="file" id="${fileInputId}" accept="image/*" multiple data-proj-file="upload" data-pidx="${pIdx}" data-aidx="${aIdx}" style="display:none;">
-            <button type="button" class="btn" data-proj-action="trigger-file" data-target="${fileInputId}" style="flex:0 0 auto; width:auto; padding:6px 12px; font-size:0.74rem; color:#38bdf8; border-color:rgba(56,189,248,0.4);">
+          <div class="photo-upload-head-row">
+            <span class="photo-upload-label">📷 Фотографии (${(att.photos || []).length}):</span>
+            <input type="file" id="${fileInputId}" class="is-hidden" accept="image/*" multiple data-proj-file="upload" data-pidx="${pIdx}" data-aidx="${aIdx}">
+            <button type="button" class="btn proj-btn proj-btn-accent" data-proj-action="trigger-file" data-target="${fileInputId}">
               + Загрузить фото
             </button>
           </div>
+          <div class="photo-upload-progress is-hidden" id="uploadProgress_${pIdx}_${aIdx}">
+            <div class="photo-upload-progress-fill" id="uploadProgressFill_${pIdx}_${aIdx}"></div>
+          </div>
+          <div class="photo-upload-progress-text is-hidden" id="uploadProgressText_${pIdx}_${aIdx}">0%</div>
           <div class="photo-preview-grid">${photosHtml}</div>
+          ${morePhotosButtonHtml}
         </div>
       </div>
     `;
   });
 
   const projBadgeClass = projStatus === 'done' ? 'st-approved' : (projStatus === 'fitting' ? 'st-work' : (projStatus === 'archive' ? 'st-archive' : 'st-active'));
+  const timelineHtml = (proj.timeline || []).slice(0, 6).map((entry) => `
+    <div class="project-timeline-item">${escapeHtml(formatTimelineTs(entry.at))} • ${escapeHtml(entry.text)}</div>
+  `).join('');
+
+  const solutionsHtml = (proj.solutions || []).slice(0, 6).map((item, idx) => `
+    <div class="project-solution-item">
+      <div class="project-solution-defect"><strong>Дефект:</strong> ${escapeHtml(item.defect || '—')}</div>
+      <div class="project-solution-correction"><strong>Корректировка:</strong> ${escapeHtml(item.correction || '—')}</div>
+      <div class="project-solution-result"><strong>Результат:</strong> ${escapeHtml(item.result || '—')}</div>
+      <div class="project-solution-foot">
+        <span class="project-solution-date">${escapeHtml(formatTimelineTs(item.at))}</span>
+        <button type="button" class="btn proj-btn proj-btn-delete" data-proj-action="delete-solution" data-pidx="${pIdx}" data-sidx="${idx}">Удалить</button>
+      </div>
+    </div>
+  `).join('');
 
   card.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-      <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:180px;">
+    <div class="project-head-row">
+      <div class="project-head-main">
         <select class="modeling-select" data-proj-change="proj-emoji" data-pidx="${pIdx}">
           <option value="👗" ${proj.emoji === '👗' ? 'selected' : ''}>👗</option>
           <option value="🧥" ${proj.emoji === '🧥' ? 'selected' : ''}>🧥</option>
@@ -719,31 +1175,64 @@ function buildProjectCardElement(proj, pIdx) {
         </select>
         <input type="text" class="modeling-input" value="${escapeHtml(proj.name)}" placeholder="Название проекта..." data-proj-input="proj-name" data-pidx="${pIdx}">
       </div>
-      <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
+      <div class="project-head-actions">
         <select class="status-select-badge ${projBadgeClass}" data-proj-change="proj-status" data-pidx="${pIdx}" title="Статус проекта">
           <option value="active" ${projStatus === 'active' ? 'selected' : ''}>🔵 В работе</option>
           <option value="fitting" ${projStatus === 'fitting' ? 'selected' : ''}>🟡 Примерка</option>
           <option value="done" ${projStatus === 'done' ? 'selected' : ''}>🟢 Готово</option>
           <option value="archive" ${projStatus === 'archive' ? 'selected' : ''}>⚪ Архив</option>
         </select>
-        <button type="button" class="btn" data-proj-action="print-proj" data-pidx="${pIdx}" style="padding:4px 7px; font-size:0.72rem; flex:0 0 auto;" title="Экспорт проекта в PDF / Печать">🖨</button>
-        <button type="button" class="btn" data-proj-action="move-up" data-pidx="${pIdx}" style="padding:4px 7px; font-size:0.72rem; flex:0 0 auto;" title="Переместить выше">▲</button>
-        <button type="button" class="btn" data-proj-action="move-down" data-pidx="${pIdx}" style="padding:4px 7px; font-size:0.72rem; flex:0 0 auto;" title="Переместить ниже">▼</button>
-        <button type="button" class="btn" data-proj-action="delete-proj" data-pidx="${pIdx}" style="color:#f87171; padding:4px 7px; font-size:0.72rem; flex:0 0 auto;" title="Удалить папку">🗑</button>
+        <button type="button" class="btn proj-btn proj-btn-icon" data-proj-action="print-proj" data-pidx="${pIdx}" title="Экспорт проекта в PDF / Печать">🖨</button>
+        <button type="button" class="btn proj-btn proj-btn-icon" data-proj-action="compare-attempts" data-pidx="${pIdx}" title="Сравнить попытки">🆚</button>
+        <button type="button" class="btn proj-btn proj-btn-icon" data-proj-action="move-up" data-pidx="${pIdx}" title="Переместить выше">▲</button>
+        <button type="button" class="btn proj-btn proj-btn-icon" data-proj-action="move-down" data-pidx="${pIdx}" title="Переместить ниже">▼</button>
+        <button type="button" class="btn proj-btn proj-btn-icon proj-btn-delete" data-proj-action="delete-proj" data-pidx="${pIdx}" title="Удалить папку">🗑</button>
       </div>
     </div>
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
-      <span style="font-size:0.72rem; color:var(--text-muted);">Попыток: ${(proj.attempts || []).length}</span>
-      <button type="button" class="btn" data-proj-action="toggle-body" data-pidx="${pIdx}" id="toggleBtn_${pIdx}" style="font-size:0.72rem; padding:4px 10px; flex:0 0 auto; width:auto;">
-        ${proj.isOpen ? '▲ Свернуть' : '▼ Свернуть'}
+    <div class="project-meta-row">
+      <span class="project-attempt-count">Попыток: ${(proj.attempts || []).length}</span>
+      <button type="button" class="btn proj-btn proj-btn-small" data-proj-action="toggle-body" data-pidx="${pIdx}" id="toggleBtn_${pIdx}">
+        ${proj.isOpen ? '▲ Свернуть' : '▼ Развернуть'}
       </button>
     </div>
-    <div class="project-attempts-box" id="projBody_${pIdx}" style="display:${proj.isOpen ? 'flex' : 'none'};">
+    <div class="project-attempts-box ${proj.isOpen ? 'is-open' : 'is-closed'}" id="projBody_${pIdx}" data-open="${proj.isOpen ? '1' : '0'}">
       ${attemptsHtml}
-      <button type="button" class="btn btn-primary" data-proj-action="add-attempt" data-pidx="${pIdx}" style="margin-top:2px; font-size:0.76rem; padding:8px;">+ Добавить попытку моделирования</button>
+      <div class="project-subcard">
+        <div class="project-subcard-title">🕒 Таймлайн проекта</div>
+        <div class="project-timeline-list">${timelineHtml || '<div class="project-timeline-item">Пока нет записей.</div>'}</div>
+      </div>
+      <div class="project-subcard">
+        <div class="project-subcard-title">📓 Справочник решений (дефект → корректировка → результат)</div>
+        <div class="project-solution-grid">
+          <input type="text" id="solutionDefect_${pIdx}" class="modal-text-input" placeholder="Дефект/проблема">
+          <input type="text" id="solutionCorrection_${pIdx}" class="modal-text-input" placeholder="Какая корректировка">
+          <input type="text" id="solutionResult_${pIdx}" class="modal-text-input" placeholder="Какой результат">
+        </div>
+        <div class="project-solution-action-row">
+          <button type="button" class="btn proj-btn proj-btn-small" data-proj-action="add-solution" data-pidx="${pIdx}">+ Добавить запись</button>
+        </div>
+        <div class="project-solution-list">${solutionsHtml || '<div class="project-timeline-item">Пока нет записей.</div>'}</div>
+      </div>
+      <button type="button" class="btn btn-primary proj-add-attempt-btn" data-proj-action="add-attempt" data-pidx="${pIdx}">+ Добавить попытку моделирования</button>
     </div>
   `;
   return card;
+}
+
+function setPhotoUploadProgress(pIdx, aIdx, doneCount, totalCount, isVisible) {
+  const barEl = document.getElementById(`uploadProgress_${pIdx}_${aIdx}`);
+  const fillEl = document.getElementById(`uploadProgressFill_${pIdx}_${aIdx}`);
+  const textEl = document.getElementById(`uploadProgressText_${pIdx}_${aIdx}`);
+  if (!barEl || !fillEl || !textEl) return;
+
+  const safeTotal = Math.max(1, totalCount || 1);
+  const safeDone = Math.max(0, Math.min(doneCount || 0, safeTotal));
+  const percent = Math.round((safeDone / safeTotal) * 100);
+
+  barEl.style.display = isVisible ? 'block' : 'none';
+  textEl.style.display = isVisible ? 'block' : 'none';
+  fillEl.style.width = `${percent}%`;
+  textEl.textContent = `Обработка фото: ${safeDone}/${safeTotal} (${percent}%)`;
 }
 
 function updateSingleProjectDOM(pIdx) {
@@ -756,129 +1245,131 @@ function updateSingleProjectDOM(pIdx) {
   existing.replaceWith(updatedCard);
 }
 
+let pendingProjectsRenderRaf = 0;
+let pendingProjectCardRaf = 0;
+const pendingProjectCardUpdates = new Set();
+
+function scheduleProjectsRender() {
+  if (pendingProjectsRenderRaf) return;
+  pendingProjectsRenderRaf = requestAnimationFrame(() => {
+    pendingProjectsRenderRaf = 0;
+    pendingProjectCardUpdates.clear();
+    renderProjects();
+  });
+}
+
+function scheduleSingleProjectDOMUpdate(pIdx) {
+  if (!Number.isInteger(pIdx) || pIdx < 0) {
+    scheduleProjectsRender();
+    return;
+  }
+  if (pendingProjectsRenderRaf) return;
+  pendingProjectCardUpdates.add(pIdx);
+  if (pendingProjectCardRaf) return;
+  pendingProjectCardRaf = requestAnimationFrame(() => {
+    pendingProjectCardRaf = 0;
+    const indexes = Array.from(pendingProjectCardUpdates);
+    pendingProjectCardUpdates.clear();
+    indexes.forEach((idx) => updateSingleProjectDOM(idx));
+  });
+}
+
+function renderDeletedProjectBar() {
+  if (!deletedProjectBar || !deletedProjectLabel) return;
+  if (!lastSoftDeletedProject || !lastSoftDeletedProject.project) {
+    deletedProjectBar.style.display = 'none';
+    return;
+  }
+  const projectName = (lastSoftDeletedProject.project.name || 'Без названия').trim();
+  deletedProjectLabel.textContent = `Удален проект: ${projectName}`;
+  deletedProjectBar.style.display = 'flex';
+}
+
+function softDeleteProjectByIndex(pIdx) {
+  const project = projectsState[pIdx];
+  if (!project) return;
+
+  lastSoftDeletedProject = {
+    project: JSON.parse(JSON.stringify(project)),
+    index: pIdx,
+    deletedAt: Date.now()
+  };
+
+  projectsState.splice(pIdx, 1);
+  saveProjectsState(true);
+  renderProjects();
+  renderDeletedProjectBar();
+  showToast('Проект удален. Можно восстановить.');
+}
+
+function restoreSoftDeletedProject() {
+  if (!lastSoftDeletedProject || !lastSoftDeletedProject.project) return;
+  const targetIndex = Math.max(0, Math.min(lastSoftDeletedProject.index, projectsState.length));
+  projectsState.splice(targetIndex, 0, lastSoftDeletedProject.project);
+  ensureProjectEnhancements(projectsState[targetIndex]);
+  pushProjectTimelineEvent(projectsState[targetIndex], 'Проект восстановлен после удаления.', 'restore');
+  lastSoftDeletedProject = null;
+  saveProjectsState(true);
+  renderProjects();
+  renderDeletedProjectBar();
+  showToast('Проект восстановлен');
+}
+
 function renderProjects() {
   projectsListContainer.innerHTML = '';
+  renderDeletedProjectBar();
+  const activeFilter = projectsStatusFilter ? projectsStatusFilter.value : 'all';
+
   if (projectsState.length === 0) {
     projectsListContainer.innerHTML = `
-      <div style="text-align:center; padding:18px 12px; color:var(--text-muted); font-size:0.82rem; background:var(--row-alt); border-radius:10px; border:1px dashed var(--card-border);">
+      <div class="projects-empty-state">
         У вас пока нет папок проектов. Нажмите «+ Новый проект», чтобы создать папку и вести попытки моделирования.
       </div>
     `;
     return;
   }
 
+  let visibleCount = 0;
+
   projectsState.forEach((proj, pIdx) => {
+    const projStatus = proj && proj.status ? proj.status : 'active';
+    if (activeFilter !== 'all' && projStatus !== activeFilter) return;
     projectsListContainer.appendChild(buildProjectCardElement(proj, pIdx));
+    visibleCount++;
   });
+
+  if (visibleCount === 0) {
+    projectsListContainer.innerHTML = `
+      <div class="projects-empty-state">
+        Нет проектов со статусом выбранного фильтра.
+      </div>
+    `;
+  }
 }
 
-projectsListContainer.addEventListener('click', (e) => {
-  const actionEl = e.target.closest('[data-proj-action]');
-  if (!actionEl) return;
+const ProjectsModule = {
+  loadState: loadProjectsState,
+  saveState: saveProjectsState,
+  saveStateDebounced: saveProjectsStateDebounced,
+  render: renderProjects,
+  renderBatched: scheduleProjectsRender,
+  updateSingleDOM: updateSingleProjectDOM,
+  updateSingleDOMBatched: scheduleSingleProjectDOMUpdate,
+  handlePhotoUpload: handlePhotoFilesUpload,
+  softDeleteByIndex: softDeleteProjectByIndex,
+  restoreLastDeleted: restoreSoftDeletedProject
+};
 
-  const action = actionEl.dataset.projAction;
-  const pIdx = parseInt(actionEl.dataset.pidx, 10);
-  const aIdx = parseInt(actionEl.dataset.aidx, 10);
-  const imgIdx = parseInt(actionEl.dataset.imgidx, 10);
+function buildPhotoThumbHtml(img, pIdx, aIdx, imgIdx) {
+  return `
+    <div class="photo-thumb-wrapper">
+      <img src="${getPhotoThumbSrc(img)}" class="photo-thumb" loading="lazy" decoding="async" alt="Фото попытки ${aIdx + 1}, миниатюра ${imgIdx + 1}" data-proj-action="open-photo" data-pidx="${pIdx}" data-aidx="${aIdx}" data-imgidx="${imgIdx}" title="Нажмите для открытия и рисования">
+      <button type="button" class="photo-delete-btn" data-proj-action="delete-photo" data-pidx="${pIdx}" data-aidx="${aIdx}" data-imgidx="${imgIdx}" title="Удалить фото">✕</button>
+    </div>
+  `;
+}
 
-  if (action === 'trigger-file') {
-    isFilePickerOpen = true;
-    lastLocalWriteTime = Date.now();
-    const input = document.getElementById(actionEl.dataset.target);
-    if (input) input.click();
-  } else if (action === 'toggle-body') {
-    projectsState[pIdx].isOpen = !projectsState[pIdx].isOpen;
-    const el = document.getElementById(`projBody_${pIdx}`);
-    const btn = document.getElementById(`toggleBtn_${pIdx}`);
-    if (el) el.style.display = projectsState[pIdx].isOpen ? 'flex' : 'none';
-    if (btn) btn.textContent = projectsState[pIdx].isOpen ? '▲ Свернуть' : '▼ Свернуть';
-    saveProjectsState(false);
-  } else if (action === 'add-attempt') {
-    if (!projectsState[pIdx].attempts) projectsState[pIdx].attempts = [];
-    projectsState[pIdx].attempts.push({ text: "", status: "work", photos: [] });
-    saveProjectsState(true);
-    updateSingleProjectDOM(pIdx);
-  } else if (action === 'delete-attempt') {
-    if (confirm(`Удалить попытку №${aIdx + 1}?`)) {
-      projectsState[pIdx].attempts.splice(aIdx, 1);
-      saveProjectsState(true);
-      updateSingleProjectDOM(pIdx);
-    }
-  } else if (action === 'delete-photo') {
-    if (confirm('Удалить это изображение?')) {
-      projectsState[pIdx].attempts[aIdx].photos.splice(imgIdx, 1);
-      saveProjectsState(true);
-      updateSingleProjectDOM(pIdx);
-    }
-  } else if (action === 'open-photo') {
-    openPhotoModal(pIdx, aIdx, imgIdx);
-  } else if (action === 'print-proj') {
-    printProjectPDF(pIdx);
-  } else if (action === 'move-up' || action === 'move-down') {
-    const dir = action === 'move-up' ? -1 : 1;
-    const target = pIdx + dir;
-    if (target < 0 || target >= projectsState.length) return;
-    const temp = projectsState[pIdx];
-    projectsState[pIdx] = projectsState[target];
-    projectsState[target] = temp;
-    saveProjectsState(true);
-    renderProjects();
-  } else if (action === 'delete-proj') {
-    if (confirm(`Удалить проект «${projectsState[pIdx].name}» со всеми попытками?`)) {
-      projectsState.splice(pIdx, 1);
-      saveProjectsState(true);
-      renderProjects();
-    }
-  }
-});
-
-projectsListContainer.addEventListener('input', (e) => {
-  const inputType = e.target.dataset.projInput;
-  if (!inputType) return;
-  const pIdx = parseInt(e.target.dataset.pidx, 10);
-  if (inputType === 'proj-name') {
-    projectsState[pIdx].name = e.target.value;
-    saveProjectsStateDebounced();
-  } else if (inputType === 'att-text') {
-    const aIdx = parseInt(e.target.dataset.aidx, 10);
-    projectsState[pIdx].attempts[aIdx].text = e.target.value;
-    saveProjectsStateDebounced();
-  }
-});
-
-projectsListContainer.addEventListener('change', async (e) => {
-  const changeType = e.target.dataset.projChange;
-  if (changeType) {
-    const pIdx = parseInt(e.target.dataset.pidx, 10);
-    if (changeType === 'proj-emoji') {
-      projectsState[pIdx].emoji = e.target.value;
-      saveProjectsState(false);
-    } else if (changeType === 'proj-status') {
-      projectsState[pIdx].status = e.target.value;
-      saveProjectsState(true);
-      updateSingleProjectDOM(pIdx);
-    } else if (changeType === 'att-status') {
-      const aIdx = parseInt(e.target.dataset.aidx, 10);
-      projectsState[pIdx].attempts[aIdx].status = e.target.value;
-      saveProjectsState(true);
-      updateSingleProjectDOM(pIdx);
-    }
-    return;
-  }
-
-  if (e.target.dataset.projFile === 'upload') {
-    const pIdx = parseInt(e.target.dataset.pidx, 10);
-    const aIdx = parseInt(e.target.dataset.aidx, 10);
-    await handlePhotoFilesUpload(e.target.files, pIdx, aIdx, e.target);
-  }
-});
-
-document.getElementById('addProjectBtn').addEventListener('click', () => {
-  projectsState.push({ name: "Новый проект", emoji: "👗", status: "active", isOpen: true, attempts: [{ text: "", status: "work", photos: [] }] });
-  saveProjectsState(true);
-  renderProjects();
-  showToast('Папка проекта создана!');
-});
+// Projects runtime event bindings are extracted to projects.runtime.js.
 
 // ==========================================
 // 3.4 ПРОСМОТРЩИК ФОТО С CANVAS РИСОВАНИЕМ
@@ -898,7 +1389,9 @@ const toggleDrawBtn = document.getElementById('toggleDrawBtn');
 const drawColorRed = document.getElementById('drawColorRed');
 const drawColorBlue = document.getElementById('drawColorBlue');
 const drawColorYellow = document.getElementById('drawColorYellow');
+const undoCanvasBtn = document.getElementById('undoCanvasBtn');
 const clearCanvasBtn = document.getElementById('clearCanvasBtn');
+const discardCanvasBtn = document.getElementById('discardCanvasBtn');
 const saveCanvasBtn = document.getElementById('saveCanvasBtn');
 const downloadPhotoBtn = document.getElementById('downloadPhotoBtn');
 const closePhotoModalBtn = document.getElementById('closePhotoModalBtn');
@@ -917,6 +1410,95 @@ let isDrawingMode = false;
 let isUserDrawing = false;
 let drawCtx = null;
 let currentDrawColor = '#ef4444';
+let drawHistoryStack = [];
+let hasUnsavedDrawChanges = false;
+
+const MAX_DRAW_HISTORY = 40;
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 4;
+
+function getPanBounds() {
+  if (!photoModalViewport || !modalImage || !modalImage.clientWidth || !modalImage.clientHeight || currentZoom <= 1) {
+    return { maxX: 0, maxY: 0 };
+  }
+
+  const viewportW = photoModalViewport.clientWidth || 0;
+  const viewportH = photoModalViewport.clientHeight || 0;
+  const scaledW = modalImage.clientWidth * currentZoom;
+  const scaledH = modalImage.clientHeight * currentZoom;
+
+  return {
+    maxX: Math.max(0, (scaledW - viewportW) / 2),
+    maxY: Math.max(0, (scaledH - viewportH) / 2)
+  };
+}
+
+function clampPanValue(value, maxOffset) {
+  if (maxOffset <= 0) return 0;
+  return Math.max(-maxOffset, Math.min(maxOffset, value));
+}
+
+function softClampPanValue(value, maxOffset) {
+  if (maxOffset <= 0) return 0;
+  if (value > maxOffset) return maxOffset + (value - maxOffset) * 0.35;
+  if (value < -maxOffset) return -maxOffset + (value + maxOffset) * 0.35;
+  return value;
+}
+
+function applySoftPanClamp() {
+  const bounds = getPanBounds();
+  panX = softClampPanValue(panX, bounds.maxX);
+  panY = softClampPanValue(panY, bounds.maxY);
+}
+
+function normalizePanToBounds() {
+  const bounds = getPanBounds();
+  panX = clampPanValue(panX, bounds.maxX);
+  panY = clampPanValue(panY, bounds.maxY);
+}
+
+function setZoom(nextZoom) {
+  currentZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
+  if (currentZoom <= 1) {
+    panX = 0;
+    panY = 0;
+    return;
+  }
+  normalizePanToBounds();
+}
+
+function updateDrawUndoButtonState() {
+  if (!undoCanvasBtn) return;
+  const canUndo = drawHistoryStack.length > 0;
+  undoCanvasBtn.disabled = !canUndo;
+  undoCanvasBtn.style.opacity = canUndo ? '1' : '0.45';
+  undoCanvasBtn.style.cursor = canUndo ? 'pointer' : 'not-allowed';
+}
+
+function pushDrawSnapshot() {
+  if (!drawCtx || !drawCanvas.width || !drawCanvas.height) return;
+  try {
+    drawHistoryStack.push(drawCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height));
+    if (drawHistoryStack.length > MAX_DRAW_HISTORY) drawHistoryStack.shift();
+    updateDrawUndoButtonState();
+  } catch (e) {
+    // Ignore snapshot errors on low-memory devices.
+  }
+}
+
+function clearDrawHistory() {
+  drawHistoryStack = [];
+  updateDrawUndoButtonState();
+}
+
+function undoLastDrawAction() {
+  if (!drawCtx || drawHistoryStack.length === 0) return;
+  const prevImage = drawHistoryStack.pop();
+  drawCtx.putImageData(prevImage, 0, 0);
+  hasUnsavedDrawChanges = drawHistoryStack.length > 0;
+  updateDrawUndoButtonState();
+}
 
 function updatePhotoTransform() {
   const transformStr = `translate(calc(-50% + ${panX}px), calc(-50% + ${panY}px)) scale(${currentZoom})`;
@@ -943,6 +1525,8 @@ function resizeCanvasToImage() {
   drawCtx.lineWidth = Math.max(3, Math.round(modalImage.naturalWidth / 220));
   drawCtx.lineCap = 'round';
   drawCtx.lineJoin = 'round';
+  clearDrawHistory();
+  hasUnsavedDrawChanges = false;
 }
 
 function updateGalleryView() {
@@ -953,7 +1537,7 @@ function updateGalleryView() {
 
   if (isDrawingMode) toggleDrawingMode(false);
 
-  currentZoom = 1;
+  setZoom(1);
   panX = 0;
   panY = 0;
   updatePhotoTransform();
@@ -964,7 +1548,7 @@ function updateGalleryView() {
       updatePhotoTransform();
     });
   };
-  modalImage.src = photos[activePhotoMeta.imgIdx];
+  modalImage.src = getPhotoFullSrc(photos[activePhotoMeta.imgIdx]);
   photoCounterBadge.textContent = `${activePhotoMeta.imgIdx + 1} / ${total}`;
   prevPhotoBtn.style.display = total > 1 ? 'flex' : 'none';
   nextPhotoBtn.style.display = total > 1 ? 'flex' : 'none';
@@ -977,6 +1561,9 @@ function openPhotoModal(pIdx, aIdx, imgIdx) {
 }
 
 function closePhotoViewer() {
+  if (isDrawingMode && hasUnsavedDrawChanges) {
+    if (!confirm('Есть несохраненные пометки. Закрыть без сохранения?')) return;
+  }
   if (isDrawingMode) toggleDrawingMode(false);
   photoModal.style.display = 'none';
   modalImage.src = '';
@@ -993,56 +1580,33 @@ function toggleDrawingMode(forceState) {
     currentZoom = 1; panX = 0; panY = 0;
     updatePhotoTransform();
     resizeCanvasToImage();
+    updateDrawUndoButtonState();
   } else {
     drawCanvas.classList.remove('active-drawing');
     drawToolbar.style.display = 'none';
     toggleDrawBtn.style.background = 'var(--input-bg)';
     toggleDrawBtn.style.color = '#fff';
     if (drawCtx) drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+    clearDrawHistory();
+    hasUnsavedDrawChanges = false;
   }
 }
 
-if (toggleDrawBtn) {
-  toggleDrawBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleDrawingMode();
-  });
-}
+const PhotoModule = {
+  open: openPhotoModal,
+  close: closePhotoViewer,
+  toggleDrawing: toggleDrawingMode,
+  prev() {
+    activePhotoMeta.imgIdx--;
+    updateGalleryView();
+  },
+  next() {
+    activePhotoMeta.imgIdx++;
+    updateGalleryView();
+  }
+};
 
-if (drawColorRed) drawColorRed.addEventListener('click', () => { currentDrawColor = '#ef4444'; if (drawCtx) drawCtx.strokeStyle = currentDrawColor; });
-if (drawColorBlue) drawColorBlue.addEventListener('click', () => { currentDrawColor = '#38bdf8'; if (drawCtx) drawCtx.strokeStyle = currentDrawColor; });
-if (drawColorYellow) drawColorYellow.addEventListener('click', () => { currentDrawColor = '#f59e0b'; if (drawCtx) drawCtx.strokeStyle = currentDrawColor; });
-
-if (clearCanvasBtn) {
-  clearCanvasBtn.addEventListener('click', () => {
-    if (drawCtx) drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
-  });
-}
-
-if (saveCanvasBtn) {
-  saveCanvasBtn.addEventListener('click', () => {
-    if (!drawCtx) return;
-    const tempCanvas = document.createElement('canvas');
-    tempCanvas.width = modalImage.naturalWidth;
-    tempCanvas.height = modalImage.naturalHeight;
-    const tCtx = tempCanvas.getContext('2d');
-    tCtx.drawImage(modalImage, 0, 0);
-    tCtx.drawImage(drawCanvas, 0, 0);
-    let updatedDataUrl = tempCanvas.toDataURL('image/webp', 0.8);
-    if (!updatedDataUrl || !updatedDataUrl.startsWith('data:image/webp')) {
-      updatedDataUrl = tempCanvas.toDataURL('image/jpeg', 0.75);
-    }
-
-    if (projectsState[activePhotoMeta.pIdx] && projectsState[activePhotoMeta.pIdx].attempts[activePhotoMeta.aIdx]) {
-      projectsState[activePhotoMeta.pIdx].attempts[activePhotoMeta.aIdx].photos[activePhotoMeta.imgIdx] = updatedDataUrl;
-      saveProjectsState(true);
-      updateSingleProjectDOM(activePhotoMeta.pIdx);
-      modalImage.src = updatedDataUrl;
-      toggleDrawingMode(false);
-      showToast('Пометки успешно сохранены на фото!');
-    }
-  });
-}
+// Photo runtime event bindings are extracted to photo.runtime.js.
 
 function getCanvasCoords(e) {
   const rect = drawCanvas.getBoundingClientRect();
@@ -1056,109 +1620,7 @@ function getCanvasCoords(e) {
   };
 }
 
-if (drawCanvas) {
-  drawCanvas.addEventListener('mousedown', (e) => {
-    if (!isDrawingMode) return;
-    isUserDrawing = true;
-    const pos = getCanvasCoords(e);
-    drawCtx.beginPath();
-    drawCtx.moveTo(pos.x, pos.y);
-  });
-
-  window.addEventListener('mousemove', (e) => {
-    if (!isDrawingMode || !isUserDrawing) return;
-    const pos = getCanvasCoords(e);
-    drawCtx.lineTo(pos.x, pos.y);
-    drawCtx.stroke();
-  });
-
-  window.addEventListener('mouseup', () => { isUserDrawing = false; });
-
-  drawCanvas.addEventListener('touchstart', (e) => {
-    if (!isDrawingMode || e.touches.length !== 1) return;
-    e.preventDefault();
-    isUserDrawing = true;
-    const pos = getCanvasCoords(e);
-    drawCtx.beginPath();
-    drawCtx.moveTo(pos.x, pos.y);
-  }, { passive: false });
-
-  drawCanvas.addEventListener('touchmove', (e) => {
-    if (!isDrawingMode || !isUserDrawing || e.touches.length !== 1) return;
-    e.preventDefault();
-    const pos = getCanvasCoords(e);
-    drawCtx.lineTo(pos.x, pos.y);
-    drawCtx.stroke();
-  }, { passive: false });
-
-  drawCanvas.addEventListener('touchend', () => { isUserDrawing = false; });
-}
-
-prevPhotoBtn.addEventListener('click', (e) => { e.stopPropagation(); activePhotoMeta.imgIdx--; updateGalleryView(); });
-nextPhotoBtn.addEventListener('click', (e) => { e.stopPropagation(); activePhotoMeta.imgIdx++; updateGalleryView(); });
-
-window.addEventListener('keydown', (e) => {
-  if (photoModal.style.display !== 'flex') return;
-  if (e.key === 'ArrowLeft') { activePhotoMeta.imgIdx--; updateGalleryView(); }
-  else if (e.key === 'ArrowRight') { activePhotoMeta.imgIdx++; updateGalleryView(); }
-  else if (e.key === 'Escape') closePhotoViewer();
-});
-
-zoomInBtn.addEventListener('click', (e) => { e.stopPropagation(); currentZoom = Math.min(6, currentZoom + 0.4); updatePhotoTransform(); });
-zoomOutBtn.addEventListener('click', (e) => { e.stopPropagation(); currentZoom = Math.max(0.5, currentZoom - 0.4); if (currentZoom <= 1) { panX = 0; panY = 0; } updatePhotoTransform(); });
-zoomResetBtn.addEventListener('click', (e) => { e.stopPropagation(); currentZoom = 1; panX = 0; panY = 0; updatePhotoTransform(); });
-
-downloadPhotoBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!modalImage.src) return;
-  const projName = (projectsState[activePhotoMeta.pIdx] && projectsState[activePhotoMeta.pIdx].name) || 'project';
-  const safeName = projName.replace(/[^a-zA-Zа-яА-Я0-9_-]/g, '_');
-  const ext = modalImage.src.startsWith('data:image/webp') ? 'webp' : 'jpg';
-  const a = document.createElement('a');
-  a.href = modalImage.src;
-  a.download = `${safeName}_попытка_${activePhotoMeta.aIdx + 1}_фото_${activePhotoMeta.imgIdx + 1}.${ext}`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  showToast('Фото сохранено на устройство!');
-});
-
-closePhotoModalBtn.addEventListener('click', (e) => { e.stopPropagation(); closePhotoViewer(); });
-photoModalViewport.addEventListener('click', (e) => { if (e.target === photoModalViewport) closePhotoViewer(); });
-
-modalImage.addEventListener('dblclick', (e) => {
-  e.stopPropagation();
-  if (isDrawingMode) return;
-  if (currentZoom > 1) { currentZoom = 1; panX = 0; panY = 0; }
-  else { currentZoom = 2.5; }
-  updatePhotoTransform();
-});
-
-photoModalViewport.addEventListener('wheel', (e) => {
-  if (isDrawingMode) return;
-  e.preventDefault();
-  const delta = e.deltaY < 0 ? 0.25 : -0.25;
-  currentZoom = Math.min(6, Math.max(0.5, currentZoom + delta));
-  if (currentZoom <= 1) { panX = 0; panY = 0; }
-  updatePhotoTransform();
-}, { passive: false });
-
-modalImage.addEventListener('mousedown', (e) => {
-  if (isDrawingMode || currentZoom <= 1) return;
-  e.preventDefault();
-  isPanning = true;
-  startPanX = e.clientX - panX;
-  startPanY = e.clientY - panY;
-});
-
-window.addEventListener('mousemove', (e) => {
-  if (!isPanning || isDrawingMode) return;
-  panX = e.clientX - startPanX;
-  panY = e.clientY - startPanY;
-  updatePhotoTransform();
-});
-
-window.addEventListener('mouseup', () => { isPanning = false; });
+// Photo runtime event bindings are extracted to photo.runtime.js.
 
 function getTouchDistance(touches) {
   const dx = touches[0].clientX - touches[1].clientX;
@@ -1166,56 +1628,7 @@ function getTouchDistance(touches) {
   return Math.hypot(dx, dy);
 }
 
-photoModalViewport.addEventListener('touchstart', (e) => {
-  if (isDrawingMode) return;
-  if (e.touches.length === 2) {
-    e.preventDefault();
-    isPanning = false; swipeStartX = null;
-    initialPinchDistance = getTouchDistance(e.touches);
-    initialPinchZoom = currentZoom;
-  } else if (e.touches.length === 1) {
-    if (currentZoom > 1) {
-      isPanning = true;
-      startPanX = e.touches[0].clientX - panX;
-      startPanY = e.touches[0].clientY - panY;
-    } else {
-      swipeStartX = e.touches[0].clientX;
-    }
-  }
-}, { passive: false });
-
-photoModalViewport.addEventListener('touchmove', (e) => {
-  if (isDrawingMode) return;
-  if (e.touches.length === 2 && initialPinchDistance) {
-    e.preventDefault();
-    const newDist = getTouchDistance(e.touches);
-    const scaleFactor = newDist / initialPinchDistance;
-    currentZoom = Math.min(6, Math.max(0.5, initialPinchZoom * scaleFactor));
-    if (currentZoom <= 1) { panX = 0; panY = 0; }
-    updatePhotoTransform();
-  } else if (e.touches.length === 1 && isPanning && currentZoom > 1) {
-    e.preventDefault();
-    panX = e.touches[0].clientX - startPanX;
-    panY = e.touches[0].clientY - startPanY;
-    updatePhotoTransform();
-  }
-}, { passive: false });
-
-photoModalViewport.addEventListener('touchend', (e) => {
-  if (isDrawingMode) return;
-  if (e.touches.length === 0 && swipeStartX !== null && currentZoom <= 1) {
-    const endX = e.changedTouches[0].clientX;
-    const diffX = endX - swipeStartX;
-    if (Math.abs(diffX) > 60) {
-      if (diffX < 0) activePhotoMeta.imgIdx++;
-      else activePhotoMeta.imgIdx--;
-      updateGalleryView();
-    }
-    swipeStartX = null;
-  }
-  if (e.touches.length < 2) initialPinchDistance = null;
-  if (e.touches.length === 0) isPanning = false;
-});
+// Photo runtime event bindings are extracted to photo.runtime.js.
 
 // ==========================================
 // 4. ДНЕВНИК КУРСА
@@ -1225,150 +1638,182 @@ const searchDiaryInput = document.getElementById('searchDiaryInput');
 const overallProgressBar = document.getElementById('overallProgressBar');
 const overallPercentText = document.getElementById('overallPercentText');
 const overallCountText = document.getElementById('overallCountText');
+const currentBlockProgressText = document.getElementById('currentBlockProgressText');
 const navProgressBadge = document.getElementById('navProgressBadge');
+const diaryFilterAllBtn = document.getElementById('diaryFilterAllBtn');
+const diaryFilterPendingBtn = document.getElementById('diaryFilterPendingBtn');
+const diaryFilterSoonBtn = document.getElementById('diaryFilterSoonBtn');
+const diaryFilterDoneBtn = document.getElementById('diaryFilterDoneBtn');
 
-const LESSONS_STORAGE_KEY = 'alena_grass_lessons_status_v1';
-const COLLAPSED_STORAGE_KEY = 'alena_grass_collapsed_blocks_v1';
+const LESSONS_STORAGE_KEY = STORAGE_KEYS.lessons;
+const COLLAPSED_STORAGE_KEY = STORAGE_KEYS.collapsed;
 let lessonsState = {};
 let collapsedState = {};
+let diaryQuickFilterMode = 'all';
+
+const DiaryModule = {
+  setQuickFilter(mode) {
+    diaryQuickFilterMode = mode;
+    [
+      [diaryFilterAllBtn, 'all'],
+      [diaryFilterPendingBtn, 'pending'],
+      [diaryFilterSoonBtn, 'soon'],
+      [diaryFilterDoneBtn, 'done']
+    ].forEach(([btn, value]) => {
+      if (!btn) return;
+      btn.classList.toggle('is-active', mode === value);
+    });
+    DiaryModule.render();
+  },
+
+  blockMatchesQuickFilter(mode, isBlockCompleted, deadlineStr) {
+    if (mode === 'all') return true;
+    if (mode === 'pending') return !isBlockCompleted;
+    if (mode === 'done') return isBlockCompleted;
+    if (mode === 'soon') {
+      if (isBlockCompleted || !deadlineStr) return false;
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const targetDate = new Date(deadlineStr);
+      targetDate.setHours(0, 0, 0, 0);
+      const diffDays = Math.ceil((targetDate - today) / (1000 * 60 * 60 * 24));
+      return diffDays >= 0 && diffDays <= 3;
+    }
+    return true;
+  },
+
+  calculateDeadlineBadge(deadlineStr, isBlockDone) {
+    if (isBlockDone) return { text: '✔ Завершен', class: 'done' };
+    if (!deadlineStr) return { text: 'В процессе', class: 'normal' };
+    const today = new Date(); today.setHours(0,0,0,0);
+    const targetDate = new Date(deadlineStr); targetDate.setHours(0,0,0,0);
+    const diffDays = Math.ceil((targetDate - today) / (1000 * 60 * 60 * 24));
+    if (diffDays < 0) return { text: `⚠️ Просрочен (${Math.abs(diffDays)} дн.)`, class: 'urgent' };
+    if (diffDays === 0) return { text: '🔥 Дедлайн сегодня!', class: 'urgent' };
+    if (diffDays <= 3) return { text: `⏳ Осталось ${diffDays} дн.!`, class: 'warning' };
+    return { text: `⏳ ${diffDays} дн. до дедлайна`, class: 'normal' };
+  },
+
+  render() {
+    const filter = searchDiaryInput.value.toLowerCase().trim();
+    courseBlocksContainer.innerHTML = '';
+    let totalCount = 0, completedCount = 0;
+    let currentBlockInfo = null;
+    let lastSeenBlockInfo = null;
+
+    window.courseBlocksData.forEach(block => {
+      const totalInBlock = block.lessons.length;
+      let doneInBlock = 0;
+      block.lessons.forEach((_, idx) => { if (lessonsState[`b${block.id}_l${idx}`]) doneInBlock++; });
+
+      totalCount += totalInBlock;
+      completedCount += doneInBlock;
+
+      const isBlockCompleted = (doneInBlock === totalInBlock && totalInBlock > 0);
+      lastSeenBlockInfo = { id: block.id, title: block.title, doneInBlock, totalInBlock, isBlockCompleted };
+      if (!isBlockCompleted && !currentBlockInfo) {
+        currentBlockInfo = { id: block.id, title: block.title, doneInBlock, totalInBlock };
+      }
+
+      const blockMatchesSearch = !filter || block.title.toLowerCase().includes(filter) || (block.note && block.note.toLowerCase().includes(filter)) || block.lessons.some(l => l.toLowerCase().includes(filter));
+      if (!blockMatchesSearch) return;
+
+      const blockMatchesPreset = DiaryModule.blockMatchesQuickFilter(diaryQuickFilterMode, isBlockCompleted, block.deadline);
+      if (!blockMatchesPreset) return;
+
+      const isCollapsed = collapsedState[block.id] !== undefined ? collapsedState[block.id] : isBlockCompleted;
+      const blockCard = document.createElement('div');
+      blockCard.className = `block-card ${isBlockCompleted ? 'completed' : ''} ${isCollapsed ? 'collapsed' : ''}`;
+      const badgeInfo = DiaryModule.calculateDeadlineBadge(block.deadline, isBlockCompleted);
+
+      blockCard.innerHTML = `
+        <div class="block-header" data-diary-action="toggle-block" data-blockid="${block.id}">
+          <div class="block-title-area">
+            <input type="checkbox" class="block-checkbox" data-diary-action="check-block" data-blockid="${block.id}" ${isBlockCompleted ? 'checked' : ''}>
+            <div>
+              <div class="block-title-text">БЛОК ${block.id}. ${block.title}</div>
+              <div class="block-meta"><span>📅 ${block.dates} (${block.duration})</span><span>• ${doneInBlock}/${totalInBlock}</span></div>
+            </div>
+          </div>
+          <div class="block-status-area">
+            <span class="deadline-badge ${badgeInfo.class}">${badgeInfo.text}</span>
+            <span class="chevron-icon">▼</span>
+          </div>
+        </div>
+        <div class="block-body">
+          ${block.note ? `<div class="block-note-banner">📌 <strong>Важно:</strong> ${block.note}</div>` : ''}
+          <div class="lessons-list">
+            ${block.lessons.map((lessonText, idx) => {
+              const k = `b${block.id}_l${idx}`;
+              const done = !!lessonsState[k];
+              const isTest = lessonText.toLowerCase().includes('тест');
+              return `
+                <div class="lesson-item ${done ? 'done' : ''}" data-diary-action="toggle-lesson" data-key="${k}">
+                  <input type="checkbox" class="lesson-checkbox" ${done ? 'checked' : ''}>
+                  <span class="lesson-title">${lessonText}</span>
+                  ${isTest ? '<span class="test-badge">ТЕСТ</span>' : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+
+      courseBlocksContainer.appendChild(blockCard);
+    });
+
+    const overallPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+    overallProgressBar.style.width = `${overallPercent}%`;
+    overallPercentText.textContent = `${overallPercent}%`;
+    overallCountText.textContent = `${completedCount} / ${totalCount} уроков`;
+    navProgressBadge.textContent = `${overallPercent}%`;
+
+    if (currentBlockProgressText) {
+      if (currentBlockInfo) {
+        currentBlockProgressText.textContent = `Текущий блок ${currentBlockInfo.id}: ${currentBlockInfo.doneInBlock}/${currentBlockInfo.totalInBlock}`;
+        currentBlockProgressText.style.color = '#cbd5e1';
+      } else if (lastSeenBlockInfo && totalCount > 0) {
+        currentBlockProgressText.textContent = `Курс завершен • блоков: ${window.courseBlocksData.length}`;
+        currentBlockProgressText.style.color = '#6ee7b7';
+      } else {
+        currentBlockProgressText.textContent = 'Текущий блок: —';
+        currentBlockProgressText.style.color = '#cbd5e1';
+      }
+    }
+
+  }
+};
+
+function setDiaryQuickFilter(mode) {
+  DiaryModule.setQuickFilter(mode);
+}
 
 function loadDiaryState() {
-  try {
-    const savedLessons = localStorage.getItem(LESSONS_STORAGE_KEY);
-    if (savedLessons) lessonsState = JSON.parse(savedLessons);
-    const savedCollapsed = localStorage.getItem(COLLAPSED_STORAGE_KEY);
-    if (savedCollapsed) collapsedState = JSON.parse(savedCollapsed);
-  } catch (e) { console.error(e); }
+  const savedLessons = StateAdapter.loadJSON(LESSONS_STORAGE_KEY, null);
+  if (savedLessons && typeof savedLessons === 'object') lessonsState = savedLessons;
+  const savedCollapsed = StateAdapter.loadJSON(COLLAPSED_STORAGE_KEY, null);
+  if (savedCollapsed && typeof savedCollapsed === 'object') collapsedState = savedCollapsed;
 }
 
 function saveDiaryState() {
   lastLocalWriteTime = Date.now();
-  safeSetLocalStorage(LESSONS_STORAGE_KEY, JSON.stringify(lessonsState));
-  safeSetLocalStorage(COLLAPSED_STORAGE_KEY, JSON.stringify(collapsedState));
+  StateAdapter.saveJSON(LESSONS_STORAGE_KEY, lessonsState);
+  StateAdapter.saveJSON(COLLAPSED_STORAGE_KEY, collapsedState);
   markDirtyAndPush('lessonsState', false);
   markDirtyAndPush('collapsedState', false);
 }
 
-function calculateDeadlineBadge(deadlineStr, isBlockDone) {
-  if (isBlockDone) return { text: '✔ Завершен', class: 'done' };
-  if (!deadlineStr) return { text: 'В процессе', class: 'normal' };
-  const today = new Date(); today.setHours(0,0,0,0);
-  const targetDate = new Date(deadlineStr); targetDate.setHours(0,0,0,0);
-  const diffDays = Math.ceil((targetDate - today) / (1000 * 60 * 60 * 24));
-  if (diffDays < 0) return { text: `⚠️ Просрочен (${Math.abs(diffDays)} дн.)`, class: 'urgent' };
-  if (diffDays === 0) return { text: '🔥 Дедлайн сегодня!', class: 'urgent' };
-  if (diffDays <= 3) return { text: `⏳ Осталось ${diffDays} дн.!`, class: 'warning' };
-  return { text: `⏳ ${diffDays} дн. до дедлайна`, class: 'normal' };
-}
-
 function renderDiary() {
-  const filter = searchDiaryInput.value.toLowerCase().trim();
-  courseBlocksContainer.innerHTML = '';
-  let totalCount = 0, completedCount = 0;
-
-  window.courseBlocksData.forEach(block => {
-    const totalInBlock = block.lessons.length;
-    let doneInBlock = 0;
-    block.lessons.forEach((_, idx) => { if (lessonsState[`b${block.id}_l${idx}`]) doneInBlock++; });
-
-    totalCount += totalInBlock;
-    completedCount += doneInBlock;
-
-    const isBlockCompleted = (doneInBlock === totalInBlock && totalInBlock > 0);
-    const blockMatches = !filter || block.title.toLowerCase().includes(filter) || (block.note && block.note.toLowerCase().includes(filter)) || block.lessons.some(l => l.toLowerCase().includes(filter));
-    if (!blockMatches) return;
-
-    const isCollapsed = collapsedState[block.id] !== undefined ? collapsedState[block.id] : isBlockCompleted;
-    const blockCard = document.createElement('div');
-    blockCard.className = `block-card ${isBlockCompleted ? 'completed' : ''} ${isCollapsed ? 'collapsed' : ''}`;
-    const badgeInfo = calculateDeadlineBadge(block.deadline, isBlockCompleted);
-
-    blockCard.innerHTML = `
-      <div class="block-header" data-diary-action="toggle-block" data-blockid="${block.id}">
-        <div class="block-title-area">
-          <input type="checkbox" class="block-checkbox" data-diary-action="check-block" data-blockid="${block.id}" ${isBlockCompleted ? 'checked' : ''}>
-          <div>
-            <div class="block-title-text">БЛОК ${block.id}. ${block.title}</div>
-            <div class="block-meta"><span>📅 ${block.dates} (${block.duration})</span><span>• ${doneInBlock}/${totalInBlock}</span></div>
-          </div>
-        </div>
-        <div class="block-status-area">
-          <span class="deadline-badge ${badgeInfo.class}">${badgeInfo.text}</span>
-          <span class="chevron-icon">▼</span>
-        </div>
-      </div>
-      <div class="block-body">
-        ${block.note ? `<div class="block-note-banner">📌 <strong>Важно:</strong> ${block.note}</div>` : ''}
-        <div class="lessons-list">
-          ${block.lessons.map((lessonText, idx) => {
-            const k = `b${block.id}_l${idx}`;
-            const done = !!lessonsState[k];
-            const isTest = lessonText.toLowerCase().includes('тест');
-            return `
-              <div class="lesson-item ${done ? 'done' : ''}" data-diary-action="toggle-lesson" data-key="${k}">
-                <input type="checkbox" class="lesson-checkbox" ${done ? 'checked' : ''}>
-                <span class="lesson-title">${lessonText}</span>
-                ${isTest ? '<span class="test-badge">ТЕСТ</span>' : ''}
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </div>
-    `;
-
-    courseBlocksContainer.appendChild(blockCard);
-  });
-
-  const overallPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
-  overallProgressBar.style.width = `${overallPercent}%`;
-  overallPercentText.textContent = `${overallPercent}%`;
-  overallCountText.textContent = `${completedCount} / ${totalCount} уроков`;
-  navProgressBadge.textContent = `${overallPercent}%`;
+  DiaryModule.render();
 }
 
-courseBlocksContainer.addEventListener('click', (e) => {
-  const checkBlock = e.target.closest('[data-diary-action="check-block"]');
-  if (checkBlock) {
-    e.stopPropagation();
-    const blockId = parseInt(checkBlock.dataset.blockid, 10);
-    const block = window.courseBlocksData.find(b => b.id === blockId);
-    if (block) {
-      const targetState = checkBlock.checked;
-      block.lessons.forEach((_, idx) => { lessonsState[`b${block.id}_l${idx}`] = targetState; });
-      saveDiaryState();
-      renderDiary();
-    }
-    return;
-  }
-
-  const lessonItem = e.target.closest('[data-diary-action="toggle-lesson"]');
-  if (lessonItem) {
-    const key = lessonItem.dataset.key;
-    lessonsState[key] = !lessonsState[key];
-    saveDiaryState();
-    renderDiary();
-    return;
-  }
-
-  const blockHeader = e.target.closest('[data-diary-action="toggle-block"]');
-  if (blockHeader) {
-    const blockId = parseInt(blockHeader.dataset.blockid, 10);
-    const card = blockHeader.closest('.block-card');
-    card.classList.toggle('collapsed');
-    collapsedState[blockId] = card.classList.contains('collapsed');
-    saveDiaryState();
-  }
-});
-
-searchDiaryInput.addEventListener('input', renderDiary);
-document.getElementById('collapseAllBtn').addEventListener('click', () => { window.courseBlocksData.forEach(b => collapsedState[b.id] = true); saveDiaryState(); renderDiary(); });
-document.getElementById('expandAllBtn').addEventListener('click', () => { window.courseBlocksData.forEach(b => collapsedState[b.id] = false); saveDiaryState(); renderDiary(); });
-document.getElementById('resetDiaryBtn').addEventListener('click', () => { if(confirm('Сбросить прогресс уроков?')) { lessonsState={}; collapsedState={}; saveDiaryState(); renderDiary(); } });
+// Diary runtime event bindings are extracted to diary.runtime.js.
 
 // ==========================================
 // 4.1 КАЛЬКУЛЯТОР БК БРЮК (Л. В. КОЧЕСОВА)
 // ==========================================
-const PANTS_STORAGE_KEY = 'alena_grass_pants_kochesova_v1';
+const PANTS_STORAGE_KEY = STORAGE_KEYS.pants;
+const pantsSmartHints = document.getElementById('pantsSmartHints');
 
 const PANTS_MEASUREMENTS_DEF = [
   { key: 'ot', code: 'От / Ст', name: 'Обхват талии', defaultVal: 63.5, hasHalf: true },
@@ -1634,8 +2079,55 @@ function computePantsModel() {
   };
 }
 
+function collectPantsSmartHints(calc) {
+  const hints = [];
+  const m = pantsState.m;
+  const a = pantsState.a;
+  const isOutsideRange = (typeof PantsUtils.isOutsideRange === 'function')
+    ? PantsUtils.isOutsideRange
+    : ((value, min, max) => Number(value) < min || Number(value) > max);
+
+  if (m.ob <= m.ot) {
+    hints.push({ severity: 'danger', text: 'ОБ меньше или равен ОТ. Проверьте снятие мерок талии и бедер.' });
+  }
+  if (isOutsideRange(m.di, 80, 130)) {
+    hints.push({ severity: 'warn', text: `Ди=${m.di.toFixed(1)} см выходит за типичный диапазон 80-130 см.` });
+  }
+  if (isOutsideRange(a.pb, 0, 6)) {
+    hints.push({ severity: 'warn', text: `Пб=${a.pb.toFixed(2)} см выглядит нетипично. Рекомендуется 0-6 см.` });
+  }
+  if (isOutsideRange(a.pok, 0, 16) || isOutsideRange(a.posh, 0, 20)) {
+    hints.push({ severity: 'warn', text: 'Пок/Пощ выходят за мягкий диапазон. Сверьте прибавки с тканью и фасоном.' });
+  }
+  if (calc.sumV < 0) {
+    hints.push({ severity: 'danger', text: 'Суммарный раствор вытачек отрицательный. Проверьте Ст/Сб/прибавки.' });
+  }
+
+  const k1Abs = Math.abs(calc.k1Diff);
+  if (k1Abs > 0.8) {
+    hints.push({ severity: 'danger', text: `Контроль К1=${calc.k1Diff.toFixed(2)}. Есть риск заметной невязки баланса.` });
+  } else if (k1Abs > 0.2) {
+    hints.push({ severity: 'warn', text: `Контроль К1=${calc.k1Diff.toFixed(2)}. Рекомендуется перепроверить ввод и распределение.` });
+  }
+
+  return hints;
+}
+
+function renderPantsSmartHints(calc) {
+  if (!pantsSmartHints) return;
+  const hints = collectPantsSmartHints(calc);
+  if (hints.length === 0) {
+    pantsSmartHints.innerHTML = '<div class="pants-hint-row">Проверки в норме: критичных отклонений не обнаружено.</div>';
+    return;
+  }
+  pantsSmartHints.innerHTML = hints
+    .map((hint) => `<div class="pants-hint-row ${hint.severity}">⚠ ${escapeHtml(hint.text)}</div>`)
+    .join('');
+}
+
 function renderPantsCalculator() {
   const calc = computePantsModel();
+  renderPantsSmartHints(calc);
 
   PANTS_MEASUREMENTS_DEF.forEach(item => {
     if (item.hasHalf) {
@@ -1880,18 +2372,15 @@ function getPantsTextString() {
 
 function savePantsState() {
   lastLocalWriteTime = Date.now();
-  safeSetLocalStorage(PANTS_STORAGE_KEY, JSON.stringify(pantsState));
+  StateAdapter.saveVersionedState(PANTS_STORAGE_KEY, pantsState, APP_STATE_VERSION);
   markDirtyAndPush('pantsState', false);
 }
 
 function loadPantsState() {
-  try {
-    const raw = localStorage.getItem(PANTS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      mergePantsStatePatch(parsed);
-    }
-  } catch (e) { console.error(e); }
+  const parsed = StateAdapter.loadVersionedState(PANTS_STORAGE_KEY, null, APP_STATE_VERSION, (data, sourceVersion, targetVersion) => (
+    StateAdapter.migrateState(data, sourceVersion, targetVersion, (safeData) => safeData)
+  ));
+  if (parsed) mergePantsStatePatch(parsed);
 }
 
 function initPantsCalculator() {
@@ -1999,7 +2488,7 @@ function initPantsCalculator() {
         ['Б31Б5', 'Ширина ЗП по бёдрам', `${calc.b31b5.toFixed(2)} см`],
         ['Б1Б4', 'Ширина шага ЗП по бёдрам', `${calc.b1b4.toFixed(2)} см`],
         ['R2 (Т6)', 'Ширина ЗП по талии', `${calc.r2ForT6.toFixed(2)} см`]
-      ].map(([c, n, v]) => `<tr><td><strong>${c}</strong></td><td>${n}</td><td style="text-align:right;font-weight:700;">${v}</td></tr>`).join('');
+      ].map(([c, n, v]) => `<tr><td><strong>${c}</strong></td><td>${n}</td><td class="print-cell-right print-cell-strong">${v}</td></tr>`).join('');
 
       triggerNativePrint(`
         <div class="print-top-bar">
@@ -2007,10 +2496,10 @@ function initPantsCalculator() {
             <h1>👖 БК брюк — ${escapeHtml(pantsState.figureType)}</h1>
             <div class="print-sub">Расчёт по методике Л. В. Кочесовой • ALËNA GRASS</div>
           </div>
-          <div style="font-size:10pt;color:#475569;">Дата: ${dateStr}</div>
+          <div class="print-date-label">Дата: ${dateStr}</div>
         </div>
         <table class="print-table">
-          <thead><tr><th>Обозн.</th><th>Параметр / Участок</th><th style="text-align:right;">Величина</th></tr></thead>
+          <thead><tr><th>Обозн.</th><th>Параметр / Участок</th><th class="print-col-result">Величина</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       `);
@@ -2024,24 +2513,61 @@ function initPantsCalculator() {
 const FIREBASE_BASE_URL = 'https://alena-grass-default-rtdb.europe-west1.firebasedatabase.app/user_data';
 const FIREBASE_SYNC_ENDPOINT = `${FIREBASE_BASE_URL}.json`;
 const FIREBASE_TS_ENDPOINT = `${FIREBASE_BASE_URL}/updatedAt.json`;
+const APP_STATE_VERSION = 1;
 
 const syncBadge = document.getElementById('syncBadge');
 const syncDot = document.getElementById('syncDot');
 const syncStatusLabel = document.getElementById('syncStatusLabel');
+const localDirtyFlag = document.getElementById('localDirtyFlag');
 const syncSettingsModal = document.getElementById('syncSettingsModal');
 const closeSyncSettingsBtn = document.getElementById('closeSyncSettingsBtn');
 const modalSyncStatus = document.getElementById('modalSyncStatus');
 const modalLastSyncTime = document.getElementById('modalLastSyncTime');
+const modalLocalDirtyLabel = document.getElementById('modalLocalDirtyLabel');
+const modalStateVersionLabel = document.getElementById('modalStateVersionLabel');
+const syncConflictBox = document.getElementById('syncConflictBox');
+const syncConflictText = document.getElementById('syncConflictText');
+const modalConflictUseCloudBtn = document.getElementById('modalConflictUseCloudBtn');
+const modalConflictKeepLocalBtn = document.getElementById('modalConflictKeepLocalBtn');
 const modalForcePullBtn = document.getElementById('modalForcePullBtn');
 const modalForcePushBtn = document.getElementById('modalForcePushBtn');
 const exportBackupFileBtn = document.getElementById('exportBackupFileBtn');
 const exportZipBtn = document.getElementById('exportZipBtn');
 const importBackupFileBtn = document.getElementById('importBackupFileBtn');
 const modalBackupFileInput = document.getElementById('modalBackupFileInput');
+const importScopeCalc = document.getElementById('importScopeCalc');
+const importScopeProjects = document.getElementById('importScopeProjects');
+const importScopePants = document.getElementById('importScopePants');
+const importScopeDiary = document.getElementById('importScopeDiary');
+const importScopeSavedCalcs = document.getElementById('importScopeSavedCalcs');
+const importScopeSelectAllBtn = document.getElementById('importScopeSelectAllBtn');
+const importScopeClearAllBtn = document.getElementById('importScopeClearAllBtn');
+
+const pwaBanner = document.getElementById('pwaBanner');
+const installBtn = document.getElementById('installBtn');
+const dismissInstallBtn = document.getElementById('dismissInstallBtn');
+const swUpdateBanner = document.getElementById('swUpdateBanner');
+const updateNowBtn = document.getElementById('updateNowBtn');
+const laterUpdateBtn = document.getElementById('laterUpdateBtn');
+let deferredInstallPrompt = null;
+let pendingSWRegistration = null;
+let didReloadAfterSwUpdate = false;
+
+const PWA_BANNER_DISMISSED_UNTIL_KEY = STORAGE_KEYS.pwaBannerDismissedUntil;
+const PWA_INSTALL_EVENTS_KEY = STORAGE_KEYS.pwaInstallEvents;
+const BACKUP_META_KEY = STORAGE_KEYS.backupMeta;
+const BACKUP_REMINDER_SILENT_UNTIL_KEY = STORAGE_KEYS.backupReminderSilentUntil;
 
 let isSyncInProgress = false;
 let pushDebounceTimer = null;
 const dirtyBranches = new Set();
+let lastBackupReminderShownAt = 0;
+let pendingConflictRemoteTs = 0;
+let lastKnownCloudStateVersion = null;
+
+const SYNC_RETRY_ATTEMPTS = 3;
+const SYNC_RETRY_BASE_MS = 450;
+const SYNC_RETRY_MAX_MS = 2200;
 
 function setVisualStatus(state, timeText) {
   const nowTime = timeText || new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
@@ -2051,11 +2577,19 @@ function setVisualStatus(state, timeText) {
     syncStatusLabel.textContent = nowTime;
     syncStatusLabel.style.color = '#10b981';
     if (modalSyncStatus) { modalSyncStatus.textContent = '🟢 Синхронизировано'; modalSyncStatus.style.color = '#10b981'; }
+    setConflictUI(false);
   } else if (state === 'syncing') {
     syncDot.style.background = '#f59e0b';
     syncDot.style.boxShadow = '0 0 8px #f59e0b';
     syncStatusLabel.textContent = '...';
     syncStatusLabel.style.color = '#f59e0b';
+  } else if (state === 'conflict') {
+    syncDot.style.background = '#f59e0b';
+    syncDot.style.boxShadow = '0 0 8px #f59e0b';
+    syncStatusLabel.textContent = 'Конфликт';
+    syncStatusLabel.style.color = '#f59e0b';
+    if (modalSyncStatus) { modalSyncStatus.textContent = '🟠 Конфликт версии'; modalSyncStatus.style.color = '#f59e0b'; }
+    setConflictUI(true);
   } else if (state === 'error') {
     syncDot.style.background = '#f87171';
     syncDot.style.boxShadow = '0 0 6px #f87171';
@@ -2065,8 +2599,262 @@ function setVisualStatus(state, timeText) {
   if (modalLastSyncTime) modalLastSyncTime.textContent = 'Время: ' + new Date().toLocaleTimeString('ru-RU');
 }
 
+function setConflictUI(isVisible) {
+  if (!syncConflictBox) return;
+  syncConflictBox.style.display = isVisible ? 'block' : 'none';
+}
+
+function setConflictState(remoteTs) {
+  pendingConflictRemoteTs = Number(remoteTs) || Date.now();
+  if (syncConflictText) {
+    const timeLabel = new Date(pendingConflictRemoteTs).toLocaleString('ru-RU');
+    syncConflictText.textContent = `Обнаружен конфликт версии: облачные данные новее (${timeLabel}). Выберите действие ниже.`;
+  }
+}
+
+function clearConflictState() {
+  pendingConflictRemoteTs = 0;
+  setConflictUI(false);
+}
+
+function migrateStatePayload(sourcePayload, warnings = []) {
+  const source = isPlainObject(sourcePayload) ? sourcePayload : {};
+  const rawVersion = source.stateVersion;
+  let stateVersion = 0;
+
+  if (rawVersion !== undefined) {
+    if (Number.isFinite(Number(rawVersion))) {
+      stateVersion = Math.max(0, Math.floor(Number(rawVersion)));
+    } else {
+      warnings.push('stateVersion');
+    }
+  }
+
+  if (stateVersion > APP_STATE_VERSION) {
+    warnings.push(`stateVersion>${APP_STATE_VERSION}`);
+  }
+
+  const migrated = {
+    ...source,
+    stateVersion: APP_STATE_VERSION
+  };
+
+  return {
+    payload: migrated,
+    sourceVersion: stateVersion,
+    targetVersion: APP_STATE_VERSION
+  };
+}
+
+function updateDirtyStateUI() {
+  const hasDirty = dirtyBranches.size > 0;
+
+  if (localDirtyFlag) {
+    localDirtyFlag.style.display = hasDirty ? 'inline-block' : 'none';
+  }
+
+  if (modalLocalDirtyLabel) {
+    modalLocalDirtyLabel.textContent = hasDirty
+      ? `Локальные изменения: есть (${dirtyBranches.size})`
+      : 'Локальные изменения: нет';
+    modalLocalDirtyLabel.style.color = hasDirty ? '#f59e0b' : '#64748b';
+  }
+
+  if (syncBadge) {
+    syncBadge.title = hasDirty
+      ? 'Есть несинхронизированные локальные изменения'
+      : 'Настройки синхронизации';
+  }
+}
+
+function updateStateVersionUI() {
+  if (!modalStateVersionLabel) return;
+  const cloudLabel = lastKnownCloudStateVersion === null ? '—' : `v${lastKnownCloudStateVersion}`;
+  modalStateVersionLabel.textContent = `Версия данных: локально v${APP_STATE_VERSION} • облако ${cloudLabel}`;
+}
+
+const SyncUtils = {
+  delayMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  },
+
+  shouldRetryByStatus(statusCode) {
+    return statusCode === 429 || statusCode >= 500;
+  },
+
+  async fetchWithRetry(url, options = {}, retryOptions = {}) {
+    const attempts = Math.max(1, retryOptions.attempts || SYNC_RETRY_ATTEMPTS);
+    const baseDelay = Math.max(100, retryOptions.baseDelayMs || SYNC_RETRY_BASE_MS);
+    const maxDelay = Math.max(baseDelay, retryOptions.maxDelayMs || SYNC_RETRY_MAX_MS);
+
+    let lastError = null;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        const response = await fetch(url, options);
+        if (response.ok) return response;
+
+        lastError = new Error(`HTTP ${response.status}`);
+        if (!SyncUtils.shouldRetryByStatus(response.status) || attempt === attempts) {
+          break;
+        }
+      } catch (error) {
+        lastError = error;
+        if (attempt === attempts) break;
+      }
+
+      const jitterMs = Math.floor(Math.random() * 120);
+      const backoffMs = Math.min(maxDelay, baseDelay * (2 ** (attempt - 1))) + jitterMs;
+      await SyncUtils.delayMs(backoffMs);
+    }
+
+    throw lastError || new Error('Network request failed');
+  }
+};
+
+function setPwaBannerVisible(isVisible) {
+  if (!pwaBanner) return;
+  pwaBanner.classList.toggle('show', !!isVisible);
+  pwaBanner.setAttribute('aria-hidden', isVisible ? 'false' : 'true');
+}
+
+function setSwUpdateBannerVisible(isVisible) {
+  if (!swUpdateBanner) return;
+  swUpdateBanner.classList.toggle('show', !!isVisible);
+  swUpdateBanner.setAttribute('aria-hidden', isVisible ? 'false' : 'true');
+}
+
+function promptSwUpdate(registration) {
+  if (!registration || !registration.waiting) return;
+  pendingSWRegistration = registration;
+  setSwUpdateBannerVisible(true);
+}
+
+function bindServiceWorkerUpdateFlow(registration) {
+  if (!registration) return;
+
+  if (registration.waiting) {
+    promptSwUpdate(registration);
+  }
+
+  registration.addEventListener('updatefound', () => {
+    const newWorker = registration.installing;
+    if (!newWorker) return;
+
+    newWorker.addEventListener('statechange', () => {
+      if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+        promptSwUpdate(registration);
+      }
+    });
+  });
+}
+
+function isStandaloneMode() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function isPwaBannerDismissed() {
+  const untilTs = Number(localStorage.getItem(PWA_BANNER_DISMISSED_UNTIL_KEY) || 0);
+  return Number.isFinite(untilTs) && untilTs > Date.now();
+}
+
+function dismissPwaBannerFor(days) {
+  const daysMs = Math.max(1, Number(days) || 1) * 24 * 60 * 60 * 1000;
+  safeSetLocalStorage(PWA_BANNER_DISMISSED_UNTIL_KEY, String(Date.now() + daysMs));
+  setPwaBannerVisible(false);
+}
+
+function logPwaInstallEvent(type, extra = {}) {
+  try {
+    const raw = localStorage.getItem(PWA_INSTALL_EVENTS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    const next = Array.isArray(list) ? list : [];
+    next.push({ type, at: new Date().toISOString(), ...extra });
+    safeSetLocalStorage(PWA_INSTALL_EVENTS_KEY, JSON.stringify(next.slice(-30)));
+  } catch (e) {
+    console.warn('PWA install event log failed', e);
+  }
+}
+
+function getBackupMeta() {
+  const parsed = StateAdapter.loadJSON(BACKUP_META_KEY, null);
+  return parsed && typeof parsed === 'object' ? parsed : { lastBackupAt: 0, type: '' };
+}
+
+function markBackupCreated(type) {
+  StateAdapter.saveJSON(BACKUP_META_KEY, { lastBackupAt: Date.now(), type: type || 'unknown' });
+  safeSetLocalStorage(BACKUP_REMINDER_SILENT_UNTIL_KEY, String(Date.now() + 2 * 24 * 60 * 60 * 1000));
+}
+
+function maybeRemindBackup() {
+  const now = Date.now();
+  const silentUntil = Number(localStorage.getItem(BACKUP_REMINDER_SILENT_UNTIL_KEY) || 0);
+  if (Number.isFinite(silentUntil) && silentUntil > now) return;
+  if (dirtyBranches.size < 3) return;
+  if (now - lastBackupReminderShownAt < 30 * 60 * 1000) return;
+
+  const meta = getBackupMeta();
+  const lastBackupAt = Number(meta.lastBackupAt) || 0;
+  const backupIsFresh = (typeof SyncUtilsExternal.isBackupFresh === 'function')
+    ? SyncUtilsExternal.isBackupFresh(lastBackupAt, 7 * 24 * 60 * 60 * 1000)
+    : (lastBackupAt > 0 && (now - lastBackupAt) < 7 * 24 * 60 * 60 * 1000);
+  if (backupIsFresh) return;
+
+  lastBackupReminderShownAt = now;
+  safeSetLocalStorage(BACKUP_REMINDER_SILENT_UNTIL_KEY, String(now + 12 * 60 * 60 * 1000));
+  showToast('Есть много изменений — рекомендуется сделать backup (JSON/ZIP).');
+}
+
+function initPwaInstallFlow() {
+  setPwaBannerVisible(false);
+
+  if (installBtn) {
+    installBtn.addEventListener('click', async () => {
+      if (!deferredInstallPrompt) {
+        showToast('Установка недоступна на этом устройстве');
+        return;
+      }
+
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      logPwaInstallEvent('install_prompt_result', { outcome: choice && choice.outcome ? choice.outcome : 'unknown' });
+      if (choice && choice.outcome === 'accepted') {
+        showToast('Установка запущена');
+      }
+      deferredInstallPrompt = null;
+      setPwaBannerVisible(false);
+    });
+  }
+
+  if (dismissInstallBtn) {
+    dismissInstallBtn.addEventListener('click', () => {
+      dismissPwaBannerFor(7);
+      logPwaInstallEvent('banner_dismissed');
+    });
+  }
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    logPwaInstallEvent('beforeinstallprompt');
+
+    if (!isStandaloneMode() && !isPwaBannerDismissed()) {
+      setPwaBannerVisible(true);
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    setPwaBannerVisible(false);
+    safeSetLocalStorage(PWA_BANNER_DISMISSED_UNTIL_KEY, '0');
+    logPwaInstallEvent('appinstalled');
+    showToast('Приложение установлено');
+  });
+}
+
 function markDirtyAndPush(branch, isImmediate = false) {
   dirtyBranches.add(branch);
+  updateDirtyStateUI();
+  maybeRemindBackup();
   pushToCloud(isImmediate);
 }
 
@@ -2079,8 +2867,10 @@ async function pushToCloud(isImmediate = false, forceFull = false) {
     setVisualStatus('syncing');
     try {
       const nowTs = Date.now();
-      const payload = { app: 'ALENA_GRASS', updatedAt: nowTs };
-      if (forceFull || dirtyBranches.size === 0) {
+      const payload = { app: 'ALENA_GRASS', updatedAt: nowTs, stateVersion: APP_STATE_VERSION };
+      const pendingBranches = forceFull || dirtyBranches.size === 0 ? null : new Set(dirtyBranches);
+
+      if (forceFull || !pendingBranches) {
         payload.calc = { h: heightInput.value, og: bustInput.value, ob: hipsInput.value };
         payload.lessonsState = lessonsState;
         payload.collapsedState = collapsedState;
@@ -2088,28 +2878,36 @@ async function pushToCloud(isImmediate = false, forceFull = false) {
         payload.projectsState = projectsState;
         payload.pantsState = pantsState;
       } else {
-        if (dirtyBranches.has('calc')) payload.calc = { h: heightInput.value, og: bustInput.value, ob: hipsInput.value };
-        if (dirtyBranches.has('lessonsState')) payload.lessonsState = lessonsState;
-        if (dirtyBranches.has('collapsedState')) payload.collapsedState = collapsedState;
-        if (dirtyBranches.has('savedCalcsState')) payload.savedCalcsState = savedCalcsState;
-        if (dirtyBranches.has('projectsState')) payload.projectsState = projectsState;
-        if (dirtyBranches.has('pantsState')) payload.pantsState = pantsState;
+        if (pendingBranches.has('calc')) payload.calc = { h: heightInput.value, og: bustInput.value, ob: hipsInput.value };
+        if (pendingBranches.has('lessonsState')) payload.lessonsState = lessonsState;
+        if (pendingBranches.has('collapsedState')) payload.collapsedState = collapsedState;
+        if (pendingBranches.has('savedCalcsState')) payload.savedCalcsState = savedCalcsState;
+        if (pendingBranches.has('projectsState')) payload.projectsState = projectsState;
+        if (pendingBranches.has('pantsState')) payload.pantsState = pantsState;
       }
-      dirtyBranches.clear();
 
-      const res = await fetch(FIREBASE_SYNC_ENDPOINT, {
+      await SyncUtils.fetchWithRetry(FIREBASE_SYNC_ENDPOINT, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      if (res.ok) {
-        lastKnownCloudTimestamp = nowTs;
-        safeSetLocalStorage('grass_last_cloud_ts', String(nowTs));
-        const timeStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-        setVisualStatus('synced', timeStr);
+
+      lastKnownCloudTimestamp = nowTs;
+      safeSetLocalStorage(STORAGE_KEYS.lastCloudTs, String(nowTs));
+      lastKnownCloudStateVersion = APP_STATE_VERSION;
+
+      if (forceFull || !pendingBranches) {
+        dirtyBranches.clear();
       } else {
-        setVisualStatus('error');
+        pendingBranches.forEach((branch) => dirtyBranches.delete(branch));
       }
+      updateDirtyStateUI();
+
+      clearConflictState();
+      updateStateVersionUI();
+
+      const timeStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      setVisualStatus('synced', timeStr);
     } catch (e) {
       setVisualStatus('error');
     } finally {
@@ -2127,221 +2925,368 @@ async function pullFromCloud(forceFullPull = false) {
   isSyncInProgress = true;
   try {
     if (!forceFullPull && lastKnownCloudTimestamp > 0) {
-      const tsRes = await fetch(`${FIREBASE_TS_ENDPOINT}?t=${Date.now()}`, { cache: 'no-store' });
-      if (tsRes.ok) {
+      try {
+        const tsRes = await SyncUtils.fetchWithRetry(`${FIREBASE_TS_ENDPOINT}?t=${Date.now()}`, { cache: 'no-store' }, { attempts: 2, baseDelayMs: 300, maxDelayMs: 900 });
         const remoteTs = await tsRes.json();
+        if (remoteTs && Number(remoteTs) > lastKnownCloudTimestamp && dirtyBranches.size > 0) {
+          setConflictState(remoteTs);
+          setVisualStatus('conflict');
+          isSyncInProgress = false;
+          return;
+        }
         if (remoteTs && Number(remoteTs) <= lastKnownCloudTimestamp) {
           const timeStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
           setVisualStatus('synced', timeStr);
           isSyncInProgress = false;
           return;
         }
+      } catch (tsError) {
+        // If timestamp check fails, continue with full pull attempt.
       }
     }
 
     setVisualStatus('syncing');
-    const res = await fetch(`${FIREBASE_SYNC_ENDPOINT}?t=${Date.now()}`, { method: 'GET', cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && typeof data === 'object') {
-        if (!forceFullPull && (Date.now() - lastLocalWriteTime < 6000)) {
-          isSyncInProgress = false;
-          return;
-        }
-        if (data.updatedAt) {
-          lastKnownCloudTimestamp = Number(data.updatedAt);
-          safeSetLocalStorage('grass_last_cloud_ts', String(lastKnownCloudTimestamp));
-        }
-        if (data.lessonsState) { lessonsState = data.lessonsState; safeSetLocalStorage(LESSONS_STORAGE_KEY, JSON.stringify(lessonsState)); }
-        if (data.collapsedState) { collapsedState = data.collapsedState; safeSetLocalStorage(COLLAPSED_STORAGE_KEY, JSON.stringify(collapsedState)); }
-        renderDiary();
-        if (data.savedCalcsState) { savedCalcsState = data.savedCalcsState; safeSetLocalStorage(SAVED_CALCS_STORAGE_KEY, JSON.stringify(savedCalcsState)); renderSavedCalcs(); }
-        if (data.projectsState || data.projects) {
-          projectsState = data.projectsState || data.projects;
-          idbSet(PROJECTS_STORAGE_KEY, projectsState);
-          safeSetLocalStorage(PROJECTS_STORAGE_KEY, JSON.stringify(projectsState));
-          renderProjects();
-        }
-        if (data.pantsState) {
-          mergePantsStatePatch(data.pantsState);
-          safeSetLocalStorage(PANTS_STORAGE_KEY, JSON.stringify(pantsState));
-          syncPantsControlsFromState();
-          renderPantsCalculator();
-        }
-        if (data.calc) {
-          if (data.calc.h) heightInput.value = data.calc.h;
-          if (data.calc.og) bustInput.value = data.calc.og;
-          if (data.calc.ob) hipsInput.value = data.calc.ob;
-          calculate(true);
-        }
-        const timeStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-        setVisualStatus('synced', timeStr);
-        if (forceFullPull) showToast('Данные успешно загружены!');
+    const res = await SyncUtils.fetchWithRetry(`${FIREBASE_SYNC_ENDPOINT}?t=${Date.now()}`, { method: 'GET', cache: 'no-store' });
+    const data = await res.json();
+    if (data && typeof data === 'object') {
+      const migration = migrateStatePayload(data);
+      const safeData = migration.payload;
+      if (!forceFullPull && (Date.now() - lastLocalWriteTime < 6000)) {
+        isSyncInProgress = false;
+        return;
       }
-    } else { setVisualStatus('error'); }
+      if (safeData.updatedAt) {
+        lastKnownCloudTimestamp = Number(safeData.updatedAt);
+        safeSetLocalStorage(STORAGE_KEYS.lastCloudTs, String(lastKnownCloudTimestamp));
+      }
+      lastKnownCloudStateVersion = safeData.stateVersion || APP_STATE_VERSION;
+      clearConflictState();
+      if (forceFullPull && dirtyBranches.size > 0) {
+        dirtyBranches.clear();
+      }
+      updateDirtyStateUI();
+      updateStateVersionUI();
+      if (safeData.lessonsState) { lessonsState = safeData.lessonsState; safeSetLocalStorage(LESSONS_STORAGE_KEY, JSON.stringify(lessonsState)); }
+      if (safeData.collapsedState) { collapsedState = safeData.collapsedState; safeSetLocalStorage(COLLAPSED_STORAGE_KEY, JSON.stringify(collapsedState)); }
+      renderDiary();
+      if (safeData.savedCalcsState) { savedCalcsState = safeData.savedCalcsState; safeSetLocalStorage(SAVED_CALCS_STORAGE_KEY, JSON.stringify(savedCalcsState)); renderSavedCalcs(); }
+      if (safeData.projectsState || safeData.projects) {
+        projectsState = safeData.projectsState || safeData.projects;
+        if (Array.isArray(projectsState)) projectsState.forEach(ensureProjectEnhancements);
+        idbSet(PROJECTS_STORAGE_KEY, projectsState);
+        safeSetLocalStorage(PROJECTS_STORAGE_KEY, JSON.stringify(projectsState));
+        renderProjects();
+      }
+      if (safeData.pantsState) {
+        mergePantsStatePatch(safeData.pantsState);
+        safeSetLocalStorage(PANTS_STORAGE_KEY, JSON.stringify(pantsState));
+        syncPantsControlsFromState();
+        renderPantsCalculator();
+      }
+      if (safeData.calc) {
+        if (safeData.calc.h) heightInput.value = safeData.calc.h;
+        if (safeData.calc.og) bustInput.value = safeData.calc.og;
+        if (safeData.calc.ob) hipsInput.value = safeData.calc.ob;
+        calculate(true);
+      }
+      const timeStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      setVisualStatus('synced', timeStr);
+      if (forceFullPull) showToast('Данные успешно загружены!');
+    }
   } catch (e) { setVisualStatus('error'); } finally { isSyncInProgress = false; }
 }
 
-syncBadge.addEventListener('click', () => { syncSettingsModal.style.display = 'flex'; });
-closeSyncSettingsBtn.addEventListener('click', () => { syncSettingsModal.style.display = 'none'; });
-syncSettingsModal.addEventListener('click', (e) => { if (e.target === syncSettingsModal) syncSettingsModal.style.display = 'none'; });
-modalForcePullBtn.addEventListener('click', () => pullFromCloud(true));
-modalForcePushBtn.addEventListener('click', async () => { await pushToCloud(true, true); showToast('Отправлено в облако!'); });
+function openSyncSettingsModal() {
+  syncSettingsModal.style.display = 'flex';
+  updateStateVersionUI();
+}
 
-if (exportZipBtn) {
-  exportZipBtn.addEventListener('click', async () => {
-    if (!window.JSZip) {
-      alert('Библиотека JSZip не загружена');
-      return;
+const SyncModule = {
+  openSettingsModal: openSyncSettingsModal,
+  push: pushToCloud,
+  pull: pullFromCloud,
+  applyImported: applyImportedData
+};
+// Sync runtime event bindings are extracted to sync.runtime.js.
+
+function isPlainObject(val) {
+  return !!val && typeof val === 'object' && !Array.isArray(val);
+}
+
+function isFiniteLikeNumber(val) {
+  const parsed = Number.parseFloat(String(val ?? '').replace(',', '.'));
+  return Number.isFinite(parsed);
+}
+
+const ImportUtils = {
+  isPlainObject,
+  isFiniteLikeNumber,
+  hasValue: dataCalcCheck
+};
+
+function validateImportedPayload(imported) {
+  if (!ImportUtils.isPlainObject(imported)) {
+    return { ok: false, error: 'Некорректный backup: ожидается JSON-объект.' };
+  }
+
+  const payload = {};
+  const warnings = [];
+
+  if (imported.updatedAt !== undefined) {
+    if (ImportUtils.isFiniteLikeNumber(imported.updatedAt)) payload.updatedAt = Number(imported.updatedAt);
+    else warnings.push('updatedAt');
+  }
+
+  if (imported.stateVersion !== undefined) {
+    if (ImportUtils.isFiniteLikeNumber(imported.stateVersion)) payload.stateVersion = Math.max(0, Math.floor(Number(imported.stateVersion)));
+    else warnings.push('stateVersion');
+  }
+
+  if (imported.calc !== undefined) {
+    if (ImportUtils.isPlainObject(imported.calc)) {
+      const calc = {};
+      if (ImportUtils.hasValue(imported.calc.h) && ImportUtils.isFiniteLikeNumber(imported.calc.h)) calc.h = imported.calc.h;
+      else if (ImportUtils.hasValue(imported.calc.h)) warnings.push('calc.h');
+      if (ImportUtils.hasValue(imported.calc.og) && ImportUtils.isFiniteLikeNumber(imported.calc.og)) calc.og = imported.calc.og;
+      else if (ImportUtils.hasValue(imported.calc.og)) warnings.push('calc.og');
+      if (ImportUtils.hasValue(imported.calc.ob) && ImportUtils.isFiniteLikeNumber(imported.calc.ob)) calc.ob = imported.calc.ob;
+      else if (ImportUtils.hasValue(imported.calc.ob)) warnings.push('calc.ob');
+      if (Object.keys(calc).length > 0) payload.calc = calc;
+      else warnings.push('calc');
+    } else {
+      warnings.push('calc');
     }
-    showToast('Формирование ZIP архива...');
-    const zip = new JSZip();
-    const payload = { app: 'ALENA_GRASS', updatedAt: Date.now(), calc: { h: heightInput.value, og: bustInput.value, ob: hipsInput.value }, lessonsState, collapsedState, savedCalcsState, projectsState, pantsState };
+  }
 
-    zip.file("data.json", JSON.stringify(payload, null, 2));
+  if (imported.lessonsState !== undefined) {
+    if (ImportUtils.isPlainObject(imported.lessonsState)) payload.lessonsState = imported.lessonsState;
+    else warnings.push('lessonsState');
+  }
 
-    const imgFolder = zip.folder("photos");
-    projectsState.forEach((proj, pIdx) => {
-      const projFolderName = `${pIdx + 1}_${(proj.name || 'project').replace(/[^a-zA-Zа-яА-Я0-9_-]/g, '_')}`;
-      const pFolder = imgFolder.folder(projFolderName);
-      (proj.attempts || []).forEach((att, aIdx) => {
-        (att.photos || []).forEach((imgDataUrl, imgIdx) => {
-          if (imgDataUrl && imgDataUrl.includes('base64,')) {
-            const base64Data = imgDataUrl.split('base64,')[1];
-            const ext = imgDataUrl.includes('image/webp') ? 'webp' : 'jpg';
-            pFolder.file(`attempt_${aIdx + 1}_photo_${imgIdx + 1}.${ext}`, base64Data, { base64: true });
-          }
-        });
-      });
-    });
+  if (imported.collapsedState !== undefined) {
+    if (ImportUtils.isPlainObject(imported.collapsedState)) payload.collapsedState = imported.collapsedState;
+    else warnings.push('collapsedState');
+  }
 
-    try {
-      const content = await zip.generateAsync({ type: "blob" });
-      const url = URL.createObjectURL(content);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `alena_grass_archive_${new Date().toISOString().slice(0, 10)}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('ZIP архив успешно создан!');
-    } catch (err) {
-      alert('Ошибка создания ZIP: ' + err.message);
-    }
+  if (imported.savedCalcsState !== undefined) {
+    if (Array.isArray(imported.savedCalcsState)) payload.savedCalcsState = imported.savedCalcsState;
+    else warnings.push('savedCalcsState');
+  }
+
+  const projectsCandidate = imported.projectsState !== undefined ? imported.projectsState : imported.projects;
+  if (projectsCandidate !== undefined) {
+    if (Array.isArray(projectsCandidate)) payload.projectsState = projectsCandidate;
+    else warnings.push('projectsState/projects');
+  }
+
+  if (imported.pantsState !== undefined) {
+    if (ImportUtils.isPlainObject(imported.pantsState)) payload.pantsState = imported.pantsState;
+    else warnings.push('pantsState');
+  }
+
+  const branchKeys = ['calc', 'projectsState', 'pantsState', 'lessonsState', 'collapsedState', 'savedCalcsState'];
+  const hasAtLeastOneBranch = branchKeys.some((key) => Object.prototype.hasOwnProperty.call(payload, key));
+  if (!hasAtLeastOneBranch) {
+    return { ok: false, error: 'В backup не найдено валидных веток состояния для импорта.' };
+  }
+
+  return { ok: true, payload, warnings };
+}
+
+function getSelectedImportBranches() {
+  const selected = new Set();
+  if (importScopeCalc && importScopeCalc.checked) selected.add('calc');
+  if (importScopeProjects && importScopeProjects.checked) selected.add('projectsState');
+  if (importScopePants && importScopePants.checked) selected.add('pantsState');
+  if (importScopeDiary && importScopeDiary.checked) {
+    selected.add('lessonsState');
+    selected.add('collapsedState');
+  }
+  if (importScopeSavedCalcs && importScopeSavedCalcs.checked) selected.add('savedCalcsState');
+  return selected;
+}
+
+function setAllImportScopes(checked) {
+  [importScopeCalc, importScopeProjects, importScopePants, importScopeDiary, importScopeSavedCalcs].forEach((el) => {
+    if (el) el.checked = checked;
   });
 }
 
-exportBackupFileBtn.addEventListener('click', () => {
-  const payload = { app: 'ALENA_GRASS', updatedAt: Date.now(), calc: { h: heightInput.value, og: bustInput.value, ob: hipsInput.value }, lessonsState, collapsedState, savedCalcsState, projectsState, pantsState };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = `alena_grass_backup_${new Date().toISOString().slice(0, 10)}.json`; a.click();
-  URL.revokeObjectURL(url);
-  showToast('Резервная копия сохранена!');
-});
+function buildImportPreview(validation, migration, selectedBranches) {
+  const payload = migration.payload || {};
+  const branchLabels = {
+    calc: 'Калькулятор',
+    projectsState: 'Проекты моделирования',
+    pantsState: 'Блок брюк',
+    lessonsState: 'Дневник уроков',
+    collapsedState: 'Свернутые блоки дневника',
+    savedCalcsState: 'Сохраненные расчеты'
+  };
 
-importBackupFileBtn.addEventListener('click', () => modalBackupFileInput.click());
-modalBackupFileInput.addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
+  const availableBranches = Object.keys(branchLabels).filter((key) => Object.prototype.hasOwnProperty.call(payload, key));
+  const plannedBranches = availableBranches.filter((key) => !selectedBranches || selectedBranches.has(key));
+  const skippedByScope = availableBranches.filter((key) => selectedBranches && !selectedBranches.has(key));
 
-  if (file.name.endsWith('.zip')) {
-    if (!window.JSZip) { alert('JSZip не загружен'); return; }
-    showToast('Чтение ZIP архива...');
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const zip = new JSZip();
-        const zipContent = await zip.loadAsync(event.target.result);
-        if (zipContent.files["data.json"]) {
-          const jsonStr = await zipContent.files["data.json"].async("text");
-          const imported = JSON.parse(jsonStr);
-          applyImportedData(imported);
-          showToast('ZIP архив успешно восстановлен!');
-          syncSettingsModal.style.display = 'none';
-        } else {
-          alert('В архиве не найден файл data.json');
-        }
-      } catch (err) {
-        alert('Ошибка распаковки ZIP: ' + err.message);
-      }
-    };
-    reader.readAsArrayBuffer(file);
-    return;
+  const branchText = plannedBranches.length > 0
+    ? plannedBranches.map((key) => `- ${branchLabels[key]}`).join('\n')
+    : '- Нет распознанных веток';
+
+  const skippedText = skippedByScope.length > 0
+    ? `\n\nПропущено по выбранному scope:\n${skippedByScope.map((key) => `- ${branchLabels[key]}`).join('\n')}`
+    : '';
+
+  const warningText = validation.warnings.length > 0
+    ? `\n\nПредупреждения: ${validation.warnings.join(', ')}`
+    : '';
+
+  return [
+    'Предпросмотр импорта backup:',
+    `Источник версии: v${migration.sourceVersion}`,
+    `Будет применена версия: v${migration.targetVersion}`,
+    '',
+    'Будут заменены ветки:',
+    branchText,
+    skippedText,
+    warningText,
+    '',
+    'Продолжить импорт?'
+  ].join('\n');
+}
+
+function confirmImportWithPreview(imported, selectedBranches) {
+  const validation = validateImportedPayload(imported);
+  if (!validation.ok) {
+    return { ok: false, error: validation.error, cancelled: false };
   }
 
-  const reader = new FileReader();
-  reader.onload = (event) => {
-    try {
-      const imported = JSON.parse(event.target.result);
-      if (imported) {
-        applyImportedData(imported);
-        showToast('Резервная копия восстановлена!');
-        syncSettingsModal.style.display = 'none';
-      }
-    } catch (err) { alert('Ошибка чтения файла'); }
-  };
-  reader.readAsText(file);
-});
+  const migration = migrateStatePayload(validation.payload, validation.warnings);
+  const previewText = buildImportPreview(validation, migration, selectedBranches);
+  const hasPlannedBranches = Object.keys(migration.payload || {}).some((key) => selectedBranches.has(key));
+  if (!hasPlannedBranches) {
+    return { ok: false, error: 'По выбранному scope нет веток для импорта в этом backup.', cancelled: false };
+  }
 
-function applyImportedData(imported) {
-  if (imported.lessonsState) lessonsState = imported.lessonsState;
-  if (imported.collapsedState) collapsedState = imported.collapsedState;
-  if (imported.savedCalcsState) savedCalcsState = imported.savedCalcsState;
-  if (imported.projectsState || imported.projects) projectsState = imported.projectsState || imported.projects;
-  if (imported.pantsState) {
-    mergePantsStatePatch(imported.pantsState);
+  const approved = confirm(previewText);
+  if (!approved) {
+    return { ok: false, cancelled: true, error: 'Импорт отменен пользователем.' };
+  }
+
+  return { ok: true };
+}
+
+// Backup import file handler is extracted to sync.runtime.js.
+
+function applyImportedData(imported, selectedBranches = null) {
+  const validation = validateImportedPayload(imported);
+  if (!validation.ok) return validation;
+
+  const migration = migrateStatePayload(validation.payload, validation.warnings);
+  const safePayload = migration.payload;
+
+  const shouldApplyBranch = (key) => !selectedBranches || selectedBranches.has(key);
+  const appliedBranches = [];
+
+  if (safePayload.lessonsState && shouldApplyBranch('lessonsState')) { lessonsState = safePayload.lessonsState; appliedBranches.push('lessonsState'); }
+  if (safePayload.collapsedState && shouldApplyBranch('collapsedState')) { collapsedState = safePayload.collapsedState; appliedBranches.push('collapsedState'); }
+  if (safePayload.savedCalcsState && shouldApplyBranch('savedCalcsState')) { savedCalcsState = safePayload.savedCalcsState; appliedBranches.push('savedCalcsState'); }
+  if (safePayload.projectsState && shouldApplyBranch('projectsState')) { projectsState = safePayload.projectsState; appliedBranches.push('projectsState'); }
+  if (appliedBranches.includes('projectsState') && Array.isArray(projectsState)) {
+    projectsState.forEach(ensureProjectEnhancements);
+  }
+  if (safePayload.pantsState && shouldApplyBranch('pantsState')) {
+    mergePantsStatePatch(safePayload.pantsState);
     savePantsState();
     syncPantsControlsFromState();
     renderPantsCalculator();
+    appliedBranches.push('pantsState');
   }
-  if (imported.calc) {
-    if (imported.calc.h) heightInput.value = imported.calc.h;
-    if (dataCalcCheck(imported.calc.og)) bustInput.value = imported.calc.og;
-    if (dataCalcCheck(imported.calc.ob)) hipsInput.value = imported.calc.ob;
+  if (safePayload.calc && shouldApplyBranch('calc')) {
+    if (dataCalcCheck(safePayload.calc.h)) heightInput.value = safePayload.calc.h;
+    if (dataCalcCheck(safePayload.calc.og)) bustInput.value = safePayload.calc.og;
+    if (dataCalcCheck(safePayload.calc.ob)) hipsInput.value = safePayload.calc.ob;
+    appliedBranches.push('calc');
   }
-  saveDiaryState(); saveSavedCalcsState(); saveProjectsState(true); saveCalcState();
+
+  if (appliedBranches.length === 0) {
+    return { ok: false, error: 'В backup нет данных для выбранного scope импорта.', cancelled: false };
+  }
+
+  if (appliedBranches.includes('lessonsState') || appliedBranches.includes('collapsedState')) saveDiaryState();
+  if (appliedBranches.includes('savedCalcsState')) saveSavedCalcsState();
+  if (appliedBranches.includes('projectsState')) saveProjectsState(true);
+  if (appliedBranches.includes('calc')) saveCalcState();
   renderDiary(); renderSavedCalcs(); renderProjects(); calculate(true);
-  pushToCloud(true, true);
+  SyncModule.push(true, true);
+
+  return {
+    ok: true,
+    warnings: validation.warnings,
+    appliedBranches,
+    stateVersion: safePayload.stateVersion
+  };
 }
+
+// Import scope controls are extracted to sync.runtime.js.
 
 function dataCalcCheck(val) {
   return val !== undefined && val !== null;
 }
 
-window.addEventListener('online', () => {
-  if (dirtyBranches.size > 0) {
-    pushToCloud(true, false);
-  } else {
-    pullFromCloud(false);
-  }
-});
+// Online sync handler is extracted to sync.runtime.js.
 
 // ==========================================
 // 6. ИНИЦИАЛИЗАЦИЯ
 // ==========================================
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js')
+      .then((registration) => {
+        bindServiceWorkerUpdateFlow(registration);
+      })
+      .catch(() => {});
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (didReloadAfterSwUpdate) return;
+      didReloadAfterSwUpdate = true;
+      window.location.reload();
+    });
+  });
+}
+
+if (updateNowBtn) {
+  updateNowBtn.addEventListener('click', () => {
+    if (pendingSWRegistration && pendingSWRegistration.waiting) {
+      pendingSWRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      setSwUpdateBannerVisible(false);
+      showToast('Обновляем приложение...');
+    }
+  });
+}
+
+if (laterUpdateBtn) {
+  laterUpdateBtn.addEventListener('click', () => {
+    setSwUpdateBannerVisible(false);
   });
 }
 
 (async function initApp() {
+  initPwaInstallFlow();
+  updateDirtyStateUI();
+  updateStateVersionUI();
   loadCalcState();
   calculate(true);
   loadSavedCalcsState();
   renderSavedCalcs();
-  await loadProjectsState();
-  renderProjects();
+  await ProjectsModule.loadState();
+  ProjectsModule.render();
   loadDiaryState();
   renderDiary();
   initPantsCalculator();
-  setTimeout(() => pullFromCloud(false), 250);
+  setTimeout(() => SyncModule.pull(false), 250);
 })();
 
 setInterval(() => {
   if (document.visibilityState === 'visible' && !isSyncInProgress && !isFilePickerOpen) {
-    pullFromCloud(false);
+    SyncModule.pull(false);
   }
 }, 25000);

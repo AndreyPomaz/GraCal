@@ -5,9 +5,40 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="ALËNA GRASS">
-  <link rel="manifest" href="manifest.json">
+  <script>
+    (function applyInitialTheme() {
+      var key = 'alena_grass_theme_mode_v1';
+      var supported = {
+        dark: true,
+        light: true,
+        system: true,
+        'soft-dark': true,
+        'high-contrast': true,
+        warm: true
+      };
+      var mode;
+      try {
+        mode = localStorage.getItem(key) || 'dark';
+      } catch (e) {
+        mode = 'dark';
+      }
+      if (!supported[mode]) mode = 'dark';
+      var isSystemDark = false;
+      if (mode === 'system' && window.matchMedia) {
+        isSystemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      }
+      var resolved = 'dark';
+      if (mode === 'light') resolved = 'light';
+      else if (mode === 'system') resolved = isSystemDark ? 'dark' : 'light';
+      else if (mode === 'soft-dark' || mode === 'high-contrast' || mode === 'warm') resolved = mode;
+      document.documentElement.setAttribute('data-theme-mode', mode);
+      document.documentElement.setAttribute('data-theme', resolved);
+    })();
+  </script>
+  <link rel="manifest" href="./manifest.json">
   <title>ALËNA GRASS | Калькулятор и Дневник курса</title>
   <link rel="icon" type="image/svg+xml" href="icon-512.svg">
   <link rel="apple-touch-icon" href="icon-512.png">
@@ -26,9 +57,21 @@
           <div class="subtitle">Индивидуальный калькулятор и дневник курса</div>
         </div>
       </div>
-      <div id="syncBadge" title="Настройки синхронизации">
-        <span id="syncDot"></span>
-        <span id="syncStatusLabel">--:--</span>
+      <div class="header-controls">
+        <label for="themeModeSelect" class="sr-only">Режим темы</label>
+        <select id="themeModeSelect" class="theme-mode-select" aria-label="Режим темы интерфейса" title="Режим темы">
+          <option value="dark">Темная</option>
+          <option value="soft-dark">Soft Dark</option>
+          <option value="high-contrast">High Contrast</option>
+          <option value="warm">Warm</option>
+          <option value="light">Светлая</option>
+          <option value="system">Системная</option>
+        </select>
+        <div id="syncBadge" title="Настройки синхронизации" role="button" tabindex="0" aria-label="Открыть настройки синхронизации">
+          <span id="syncDot"></span>
+          <span id="syncStatusLabel">--:--</span>
+          <span id="localDirtyFlag" style="display:none; color:#f59e0b; font-size:0.72rem; font-weight:700;">●</span>
+        </div>
       </div>
     </div>
   </header>
@@ -46,12 +89,26 @@
   <div class="container">
     
     <!-- PWA Баннер -->
-    <div id="pwaBanner" class="pwa-banner">
+    <div id="pwaBanner" class="pwa-banner" aria-live="polite" aria-hidden="true">
       <div>
-        <div style="font-weight: 600; font-size: 0.85rem;">📱 Установить на экран</div>
-        <div style="font-size: 0.7rem; color: #cbd5e1;">Работает автономно без рамок браузера</div>
+        <div class="pwa-banner-title">📱 Установить на экран</div>
+        <div class="pwa-banner-sub">Работает автономно без рамок браузера</div>
       </div>
-      <button class="btn btn-primary" id="installBtn" type="button">Установить</button>
+      <div class="pwa-banner-actions">
+        <button class="btn" id="dismissInstallBtn" type="button" aria-label="Скрыть предложение установки">Позже</button>
+        <button class="btn btn-primary" id="installBtn" type="button" aria-label="Установить приложение">Установить</button>
+      </div>
+    </div>
+
+    <div id="swUpdateBanner" class="pwa-banner" aria-live="polite" aria-hidden="true">
+      <div>
+        <div class="pwa-banner-title">🔄 Доступна новая версия</div>
+        <div class="pwa-banner-sub">Обновите приложение, чтобы применить последние изменения</div>
+      </div>
+      <div class="pwa-banner-actions">
+        <button class="btn" id="laterUpdateBtn" type="button" aria-label="Отложить обновление">Позже</button>
+        <button class="btn btn-primary" id="updateNowBtn" type="button" aria-label="Обновить приложение сейчас">Обновить</button>
+      </div>
     </div>
 
     <!-- ==================== ВКЛАДКА 1: КАЛЬКУЛЯТОР ==================== -->
@@ -116,6 +173,7 @@
         </div>
         
         <div class="actions-bar">
+          <label for="searchInput" class="sr-only">Поиск мерки или кода</label>
           <input type="text" id="searchInput" class="search-input" placeholder="🔍 Поиск мерки или кода...">
           <div class="btn-group">
             <button class="btn" id="copyBtn" type="button" title="Копировать мерки">📋 Копия</button>
@@ -258,6 +316,8 @@
         <button type="button" class="btn" id="pantsPrintBtn">🖨 Печать / PDF</button>
       </div>
     </div>
+
+    <div id="pantsSmartHints" class="pants-hints-box" aria-live="polite"></div>
   </div>
 
   <div id="pantsCalcSection">
@@ -292,7 +352,26 @@
       <div class="card">
         <div class="card-title" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <span>✂️ Папки моделирования</span>
-          <button class="btn btn-primary" id="addProjectBtn" type="button" style="width:auto; padding:6px 12px; font-size:0.78rem; flex:0 0 auto;">+ Новый проект</button>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <select id="projectsStatusFilter" class="modeling-select" title="Фильтр по статусу проекта" aria-label="Фильтр проектов по статусу" style="font-size:0.78rem; padding:6px 10px;">
+              <option value="all">Все статусы</option>
+              <option value="active">🔵 В работе</option>
+              <option value="fitting">🟡 Примерка</option>
+              <option value="done">🟢 Готово</option>
+              <option value="archive">⚪ Архив</option>
+            </select>
+            <select id="projectTemplateSelect" class="modeling-select" title="Шаблон нового проекта" aria-label="Шаблон нового проекта" style="font-size:0.78rem; padding:6px 10px;">
+              <option value="default">Шаблон: Пустой</option>
+              <option value="skirt_basic">Шаблон: Юбка базовая</option>
+              <option value="pants_classic">Шаблон: Брюки классика</option>
+              <option value="dress_fitted">Шаблон: Платье по фигуре</option>
+            </select>
+            <button class="btn btn-primary" id="addProjectBtn" type="button" style="width:auto; padding:6px 12px; font-size:0.78rem; flex:0 0 auto;">+ Новый проект</button>
+          </div>
+        </div>
+        <div id="deletedProjectBar" style="display:none; margin-bottom:10px; padding:8px 10px; border:1px dashed #475569; border-radius:8px; background:rgba(15,23,42,0.5); align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <span id="deletedProjectLabel" style="font-size:0.74rem; color:#cbd5e1;">Проект удален</span>
+          <button class="btn" id="restoreDeletedProjectBtn" type="button" style="width:auto; flex:0 0 auto; padding:5px 10px; font-size:0.74rem;">↶ Восстановить</button>
         </div>
         <div id="projectsList" style="display:flex; flex-direction:column; gap:8px;"></div>
       </div>
@@ -304,12 +383,13 @@
       <div class="overall-progress-box">
         <div class="overall-header">
           <div>
-            <div style="font-weight: 800; font-size: 1rem; color: #fff;">ПРОГРЕСС КУРСА</div>
-            <div style="font-size: 0.75rem; color: var(--text-muted);">Курс «Закройщик-портной» • 19 блоков, 144 урока</div>
+            <div class="overall-title">ПРОГРЕСС КУРСА</div>
+            <div class="overall-subtitle">Курс «Закройщик-портной» • 19 блоков, 144 урока</div>
           </div>
-          <div style="text-align: right;">
-            <div id="overallPercentText" style="font-size: 1.25rem; font-weight: 800; color: var(--accent);">0%</div>
-            <div id="overallCountText" style="font-size: 0.72rem; color: var(--text-muted);">0 / 144 уроков</div>
+          <div class="overall-stats">
+            <div id="overallPercentText" class="overall-percent">0%</div>
+            <div id="overallCountText" class="overall-count">0 / 144 уроков</div>
+            <div id="currentBlockProgressText" class="overall-current-block">Текущий блок: —</div>
           </div>
         </div>
 
@@ -319,25 +399,30 @@
 
         <div class="info-badges-grid">
           <div class="info-badge-card payment">
-            <span style="font-size:1.1rem;">💳</span>
-            <div>
-              <strong style="color:#fbbf24;">График оплат:</strong><br>
-              2 часть: 11.11.26 • 3 часть: 11.02.27 • 4 часть: до 11.05.27
+            <span class="info-badge-icon">💳</span>
+            <div class="info-badge-line">
+              <strong class="info-badge-title payment">График оплат:</strong>
+              <span class="info-badge-value">2 часть: 11.11.26 • 3 часть: 11.02.27 • 4 часть: до 11.05.27</span>
             </div>
           </div>
           <div class="info-badge-card holiday">
-            <span style="font-size:1.1rem;">🌴</span>
-            <div>
-              <strong style="color:#c084fc;">Каникулы и отдых:</strong><br>
-              31.12–10.01 (НГ) • 02.02–02.03 (Каникулы) • 08.03, 03.05, 10.05, 14.06
+            <span class="info-badge-icon">🌴</span>
+            <div class="info-badge-line">
+              <strong class="info-badge-title holiday">Каникулы и отдых:</strong>
+              <span class="info-badge-value">31.12–10.01 (НГ) • 02.02–02.03 (Каникулы) • 08.03, 03.05, 10.05, 14.06</span>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="actions-bar">
+      <div class="actions-bar diary-actions-bar">
+        <label for="searchDiaryInput" class="sr-only">Поиск урока, темы или блока</label>
         <input type="text" id="searchDiaryInput" class="search-input" placeholder="🔍 Поиск урока, темы или блока...">
-        <div class="btn-group">
+        <div class="btn-group diary-actions-group">
+          <button class="btn diary-filter-btn is-active" id="diaryFilterAllBtn" type="button">Все</button>
+          <button class="btn diary-filter-btn" id="diaryFilterPendingBtn" type="button">Не пройдено</button>
+          <button class="btn diary-filter-btn" id="diaryFilterSoonBtn" type="button">Дедлайн скоро</button>
+          <button class="btn diary-filter-btn" id="diaryFilterDoneBtn" type="button">Завершено</button>
           <button class="btn" id="collapseAllBtn" type="button">Свернуть всё</button>
           <button class="btn" id="expandAllBtn" type="button">Развернуть</button>
           <button class="btn" id="resetDiaryBtn" type="button">↺ Сброс</button>
@@ -360,23 +445,25 @@
     
     <!-- Панель инструментов рисования -->
     <div id="drawToolbar" class="photo-zoom-controls" style="bottom: 74px; display: none;">
-      <button class="zoom-ctrl-btn" id="drawColorRed" style="background:#ef4444;" title="Красный маркер">🔴</button>
-      <button class="zoom-ctrl-btn" id="drawColorBlue" style="background:#38bdf8;" title="Синий маркер">🔵</button>
-      <button class="zoom-ctrl-btn" id="drawColorYellow" style="background:#f59e0b;" title="Желтый маркер">🟡</button>
-      <button class="zoom-ctrl-btn" id="clearCanvasBtn" title="Очистить рисунок">🗑️</button>
-      <button class="zoom-ctrl-btn zoom-btn-accent" id="saveCanvasBtn" title="Сохранить пометки">💾</button>
+      <button class="zoom-ctrl-btn" id="drawColorRed" style="background:#ef4444;" title="Красный маркер" aria-label="Выбрать красный маркер">●</button>
+      <button class="zoom-ctrl-btn" id="drawColorBlue" style="background:#38bdf8;" title="Синий маркер" aria-label="Выбрать синий маркер">●</button>
+      <button class="zoom-ctrl-btn" id="drawColorYellow" style="background:#f59e0b;" title="Желтый маркер" aria-label="Выбрать желтый маркер">●</button>
+      <button class="zoom-ctrl-btn" id="undoCanvasBtn" title="Отменить последнее действие" aria-label="Отменить последнее действие">↶</button>
+      <button class="zoom-ctrl-btn" id="clearCanvasBtn" title="Очистить рисунок" aria-label="Очистить рисунок">⌫</button>
+      <button class="zoom-ctrl-btn" id="discardCanvasBtn" title="Закрыть без сохранения" aria-label="Закрыть без сохранения">⨯</button>
+      <button class="zoom-ctrl-btn zoom-btn-accent" id="saveCanvasBtn" title="Сохранить пометки" aria-label="Сохранить пометки на фото">✓</button>
     </div>
 
     <div class="photo-zoom-controls">
-      <button class="zoom-ctrl-btn" id="prevPhotoBtn" type="button" title="Предыдущее фото">◀</button>
-      <button class="zoom-ctrl-btn" id="zoomOutBtn" type="button" title="Отдалить">➖</button>
+      <button class="zoom-ctrl-btn" id="prevPhotoBtn" type="button" title="Предыдущее фото">‹</button>
+      <button class="zoom-ctrl-btn" id="zoomOutBtn" type="button" title="Отдалить" aria-label="Отдалить">−</button>
       <span class="zoom-level-badge" id="zoomLevelText">100%</span>
-      <button class="zoom-ctrl-btn" id="zoomInBtn" type="button" title="Приблизить">➕</button>
-      <button class="zoom-ctrl-btn" id="zoomResetBtn" type="button" title="Сбросить масштаб">↺</button>
-      <button class="zoom-ctrl-btn" id="toggleDrawBtn" type="button" title="Режим рисования пометки">✏️</button>
-      <button class="zoom-ctrl-btn" id="nextPhotoBtn" type="button" title="Следующее фото">▶</button>
-      <button class="zoom-ctrl-btn zoom-btn-accent" id="downloadPhotoBtn" type="button" title="Скачать фото">📥</button>
-      <button class="zoom-ctrl-btn zoom-btn-danger" id="closePhotoModalBtn" type="button" title="Закрыть">✕</button>
+      <button class="zoom-ctrl-btn" id="zoomInBtn" type="button" title="Приблизить" aria-label="Приблизить">+</button>
+      <button class="zoom-ctrl-btn" id="zoomResetBtn" type="button" title="Сбросить масштаб">⟲</button>
+      <button class="zoom-ctrl-btn" id="toggleDrawBtn" type="button" title="Режим рисования пометки">✎</button>
+      <button class="zoom-ctrl-btn" id="nextPhotoBtn" type="button" title="Следующее фото">›</button>
+      <button class="zoom-ctrl-btn zoom-btn-accent" id="downloadPhotoBtn" type="button" title="Скачать фото">⤓</button>
+      <button class="zoom-ctrl-btn zoom-btn-danger" id="closePhotoModalBtn" type="button" title="Закрыть просмотр" aria-label="Закрыть просмотр">⨯</button>
     </div>
   </div>
 
@@ -385,13 +472,13 @@
     <div class="modal-card">
       <div class="modal-header">
         <h3>💾 Сохранить расчет</h3>
-        <button id="closeSaveModalBtn" class="modal-close-btn" type="button">&times;</button>
+        <button id="closeSaveModalBtn" class="modal-close-btn" type="button" aria-label="Закрыть окно сохранения">&times;</button>
       </div>
       <p style="font-size:0.8rem; color:#cbd5e1; margin-bottom:12px;">
         Введите название для текущих параметров (<span id="savePreviewParams" style="color:var(--accent); font-weight:600;">163-84-94</span>):
       </p>
       <div style="margin-bottom:14px;">
-        <label style="font-size:0.75rem; color:#94a3b8; margin-bottom:4px; display:block;">Название расчета:</label>
+        <label for="calcNameInput" style="font-size:0.75rem; color:#94a3b8; margin-bottom:4px; display:block;">Название расчета:</label>
         <input type="text" id="calcNameInput" class="modal-text-input" placeholder="например: Платье для Анны...">
       </div>
       <div style="display:flex; gap:8px;">
@@ -406,7 +493,7 @@
     <div class="modal-card">
       <div class="modal-header">
         <h3>☁️ Статус синхронизации</h3>
-        <button id="closeSyncSettingsBtn" class="modal-close-btn" type="button">&times;</button>
+        <button id="closeSyncSettingsBtn" class="modal-close-btn" type="button" aria-label="Закрыть окно синхронизации">&times;</button>
       </div>
       <div class="sync-status-box">
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.8rem; margin-bottom:4px;">
@@ -414,6 +501,17 @@
           <span id="modalSyncStatus" style="font-weight:700; color:#10b981;">🟢 Синхронизировано</span>
         </div>
         <div style="font-size:0.72rem; color:#64748b;" id="modalLastSyncTime">Время: только что</div>
+        <div style="font-size:0.72rem; color:#64748b; margin-top:6px;" id="modalLocalDirtyLabel">Локальные изменения: нет</div>
+        <div style="font-size:0.72rem; color:#64748b; margin-top:4px;" id="modalStateVersionLabel">Версия данных: локально v1 • облако —</div>
+        <div id="syncConflictBox" style="display:none; margin-top:10px; padding-top:10px; border-top:1px dashed #334155;">
+          <div id="syncConflictText" style="font-size:0.72rem; color:#fcd34d; margin-bottom:8px;">
+            Обнаружен конфликт версии: в облаке есть более новая копия.
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn" id="modalConflictUseCloudBtn" type="button" style="flex:1; justify-content:center; font-size:0.74rem;">Принять облако</button>
+            <button class="btn" id="modalConflictKeepLocalBtn" type="button" style="flex:1; justify-content:center; font-size:0.74rem;">Оставить локальные</button>
+          </div>
+        </div>
       </div>
       <div style="display:flex; gap:8px; margin-bottom:14px;">
         <button class="btn btn-primary" id="modalForcePullBtn" type="button" style="flex:1; justify-content:center; padding:10px; font-size:0.8rem;">📥 Загрузить</button>
@@ -421,6 +519,17 @@
       </div>
       <div style="border-top:1px dashed #334155; padding-top:12px;">
         <div style="font-size:0.72rem; color:#94a3b8; margin-bottom:6px;">Резервная копия со всеми фото (ZIP или JSON):</div>
+        <div style="display:flex; gap:6px; margin-bottom:6px;">
+          <button class="btn" id="importScopeSelectAllBtn" type="button" style="font-size:0.72rem; padding:4px 8px; width:auto; flex:0 0 auto;">Выбрать всё</button>
+          <button class="btn" id="importScopeClearAllBtn" type="button" style="font-size:0.72rem; padding:4px 8px; width:auto; flex:0 0 auto;">Снять всё</button>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(2,minmax(120px,1fr)); gap:6px; margin-bottom:8px;">
+          <label class="checkbox-row" style="font-size:0.72rem; color:#cbd5e1;"><input type="checkbox" id="importScopeCalc" checked><span class="checkbox-row-text">Калькулятор</span></label>
+          <label class="checkbox-row" style="font-size:0.72rem; color:#cbd5e1;"><input type="checkbox" id="importScopeProjects" checked><span class="checkbox-row-text">Проекты</span></label>
+          <label class="checkbox-row" style="font-size:0.72rem; color:#cbd5e1;"><input type="checkbox" id="importScopePants" checked><span class="checkbox-row-text">Брюки</span></label>
+          <label class="checkbox-row" style="font-size:0.72rem; color:#cbd5e1;"><input type="checkbox" id="importScopeDiary" checked><span class="checkbox-row-text">Дневник</span></label>
+          <label class="checkbox-row" style="font-size:0.72rem; color:#cbd5e1;"><input type="checkbox" id="importScopeSavedCalcs" checked><span class="checkbox-row-text">Сохраненные расчеты</span></label>
+        </div>
         <div style="display:flex; gap:6px;">
           <button class="btn btn-primary" id="exportZipBtn" type="button" style="flex:1; justify-content:center; font-size:0.75rem;">📦 Скачать ZIP</button>
           <button class="btn" id="exportBackupFileBtn" type="button" style="font-size:0.75rem;">📄 JSON</button>
@@ -431,10 +540,39 @@
     </div>
   </div>
 
+  <div id="attemptCompareModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:760px;">
+      <div class="modal-header">
+        <h3>🆚 Сравнение попыток</h3>
+        <button id="closeAttemptCompareBtn" class="modal-close-btn" type="button" aria-label="Закрыть сравнение попыток">&times;</button>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+        <label for="attemptCompareSelectA" class="sr-only">Выбор попытки A</label>
+        <select id="attemptCompareSelectA" class="modeling-select" style="flex:1; min-width:160px;"></select>
+        <label for="attemptCompareSelectB" class="sr-only">Выбор попытки B</label>
+        <select id="attemptCompareSelectB" class="modeling-select" style="flex:1; min-width:160px;"></select>
+      </div>
+      <div id="attemptCompareBody" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:8px;"></div>
+    </div>
+  </div>
+
   <div id="printArea" aria-hidden="true"></div>
   <div id="toast" class="toast">Сохранено!</div>
 
   <script src="data.js"></script>
+  <script src="app.config.js"></script>
+  <script src="dom.guards.js"></script>
+  <script src="calc.module.js"></script>
+  <script src="projects.module.js"></script>
+  <script src="diary.module.js"></script>
+  <script src="pants.module.js"></script>
+  <script src="sync.module.js"></script>
   <script src="app.js"></script>
+  <script src="theme.runtime.js"></script>
+  <script src="calc.runtime.js"></script>
+  <script src="projects.runtime.js"></script>
+  <script src="diary.runtime.js"></script>
+  <script src="photo.runtime.js"></script>
+  <script src="sync.runtime.js"></script>
 </body>
 </html>
