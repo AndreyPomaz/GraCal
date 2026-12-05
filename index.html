@@ -54,7 +54,7 @@
         <div class="logo-icon">📐</div>
         <div style="min-width:0;">
           <h1>ALËNA GRASS</h1>
-          <div class="subtitle">Индивидуальный калькулятор и дневник курса</div>
+          <div class="subtitle">Калькулятор и дневник курса</div>
         </div>
       </div>
       <div class="header-controls">
@@ -214,8 +214,11 @@
 
     <div id="tabContentPants" class="tab-content">
   <div class="card">
-    <div class="card-title">
-      <span>БК брюк по Л. В. Кочесовой — параметры и прибавки</span>
+    <div class="card-title pants-card-title">
+      <span class="pants-main-title">
+        <span class="pants-main-title-line1">БК брюк по Л. В. Кочесовой</span>
+        <span class="pants-main-title-line2">Параметры и прибавки</span>
+      </span>
       <span class="count-badge" id="pantsFigureBadge">Тип 2</span>
     </div>
 
@@ -419,10 +422,13 @@
         <label for="searchDiaryInput" class="sr-only">Поиск урока, темы или блока</label>
         <input type="text" id="searchDiaryInput" class="search-input" placeholder="🔍 Поиск урока, темы или блока...">
         <div class="btn-group diary-actions-group">
-          <button class="btn diary-filter-btn is-active" id="diaryFilterAllBtn" type="button">Все</button>
-          <button class="btn diary-filter-btn" id="diaryFilterPendingBtn" type="button">Не пройдено</button>
-          <button class="btn diary-filter-btn" id="diaryFilterSoonBtn" type="button">Дедлайн скоро</button>
-          <button class="btn diary-filter-btn" id="diaryFilterDoneBtn" type="button">Завершено</button>
+          <label for="diaryQuickFilterSelect" class="sr-only">Фильтр блоков дневника</label>
+          <select id="diaryQuickFilterSelect" class="modeling-select diary-filter-select" aria-label="Быстрый фильтр дневника">
+            <option value="all" selected>Все</option>
+            <option value="pending">Не пройдено</option>
+            <option value="soon">Дедлайн скоро</option>
+            <option value="done">Завершено</option>
+          </select>
           <button class="btn" id="collapseAllBtn" type="button">Свернуть всё</button>
           <button class="btn" id="expandAllBtn" type="button">Развернуть</button>
           <button class="btn" id="resetDiaryBtn" type="button">↺ Сброс</button>

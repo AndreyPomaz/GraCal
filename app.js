@@ -1640,10 +1640,7 @@ const overallPercentText = document.getElementById('overallPercentText');
 const overallCountText = document.getElementById('overallCountText');
 const currentBlockProgressText = document.getElementById('currentBlockProgressText');
 const navProgressBadge = document.getElementById('navProgressBadge');
-const diaryFilterAllBtn = document.getElementById('diaryFilterAllBtn');
-const diaryFilterPendingBtn = document.getElementById('diaryFilterPendingBtn');
-const diaryFilterSoonBtn = document.getElementById('diaryFilterSoonBtn');
-const diaryFilterDoneBtn = document.getElementById('diaryFilterDoneBtn');
+const diaryQuickFilterSelect = document.getElementById('diaryQuickFilterSelect');
 
 const LESSONS_STORAGE_KEY = STORAGE_KEYS.lessons;
 const COLLAPSED_STORAGE_KEY = STORAGE_KEYS.collapsed;
@@ -1654,15 +1651,9 @@ let diaryQuickFilterMode = 'all';
 const DiaryModule = {
   setQuickFilter(mode) {
     diaryQuickFilterMode = mode;
-    [
-      [diaryFilterAllBtn, 'all'],
-      [diaryFilterPendingBtn, 'pending'],
-      [diaryFilterSoonBtn, 'soon'],
-      [diaryFilterDoneBtn, 'done']
-    ].forEach(([btn, value]) => {
-      if (!btn) return;
-      btn.classList.toggle('is-active', mode === value);
-    });
+    if (diaryQuickFilterSelect && diaryQuickFilterSelect.value !== mode) {
+      diaryQuickFilterSelect.value = mode;
+    }
     DiaryModule.render();
   },
 
