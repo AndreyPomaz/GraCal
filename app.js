@@ -2128,7 +2128,10 @@ function renderPantsCalculator() {
   });
 
   const figBadge = document.getElementById('pantsFigureBadge');
-  if (figBadge) figBadge.textContent = pantsState.figureType.split('(')[0].trim();
+  if (figBadge) {
+    const rawFigureLabel = String(pantsState.figureType || '').split('(')[0].replace(/\s+/g, ' ').trim();
+    figBadge.textContent = rawFigureLabel.replace(/ /g, '\u00A0');
+  }
 
   const dartsBadge = document.getElementById('pantsDartsCountBadge');
   if (dartsBadge) dartsBadge.textContent = `${calc.figDef.count} шт.`;
